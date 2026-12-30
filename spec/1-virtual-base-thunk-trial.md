@@ -1,4 +1,4 @@
-Source issue: [#1 Match the virtual-base thunks through real class declarations (M5 trial)](https://github.com/julian-perge/bustin-out-recomp/issues/1)
+Source issue: [#1 Match the virtual-base thunks through real class declarations (M5 trial)](https://github.com/julian-perge/bustin-out-decomp/issues/1)
 
 # Spec: Virtual-base thunk trial, V1
 

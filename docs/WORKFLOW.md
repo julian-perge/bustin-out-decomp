@@ -137,7 +137,7 @@ A batch is 20 functions from `match candidates 20 --min-size 17`; smaller functi
 
 `bodecomp.match` reads files that git ignores: the units in `build/target`, the strings in `build/strings.tsv`, the xbe in `orig`, and the compiler in `tools/wibo` and `tools/xdk`. A new git worktree has none of them (F-0068). Create the worktree next to the main checkout and link these five paths from the main checkout. Run the commands in the main checkout, with the issue number and the branch of the task:
 
-    wt=../bustin-out-recomp-<issue>
+    wt=../bustin-out-decomp-<issue>
     git worktree add "$wt" -b <branch>
     mkdir -p "$wt/build"
     ln -s "$PWD/build/target" "$wt/build/target"

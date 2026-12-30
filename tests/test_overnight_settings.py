@@ -151,7 +151,7 @@ FORBIDDEN = [
     "ln -s /a /b -f",
     "ln -s --no-dereference --force /a /b",
 ]
-WT = "../bustin-out-recomp-night-1"
+WT = "../bustin-out-decomp-night-1"
 ROUTINE = [
     "uv run python -m bodecomp.overnight status",
     "uv run python -m bodecomp.match --check",

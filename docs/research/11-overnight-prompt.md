@@ -7,7 +7,7 @@ Each block below is the condition of one `/goal` command, without the word `/goa
 ## How to start
 
     tmux new -s night
-    cd ~/code/bustin-out-recomp
+    cd ~/code/bustin-out-decomp
     claude --permission-mode auto --settings config/overnight-settings.json
 
 Then type `/goal ` by hand, paste the condition after it and press Enter. A pasted block that starts with the word `/goal` is sent as plain text and sets no goal. The rehearsals of 2026-11-25 and 2026-12-01 ran that way until the goal was set by hand in the second run of 2026-12-01. The `/goal active` indicator shows that the goal is set, and `/goal` alone prints the condition. After a stop, `claude --continue` with the same options restores the goal but starts no turn, so type `continue`. For prompt B, leave out `--settings`: the file does not exist yet. For another length, change only `8h` in step 2 of prompt A. In prompt B, change `8 hours`, `480` and `410` (410 is 85 percent of 480).

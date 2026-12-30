@@ -1,4 +1,4 @@
-Source issue: [#20 Finish the repo overhaul: standards, contributor and reader docs, milestones](https://github.com/julian-perge/bustin-out-recomp/issues/20)
+Source issue: [#20 Finish the repo overhaul: standards, contributor and reader docs, milestones](https://github.com/julian-perge/bustin-out-decomp/issues/20)
 
 # Spec: Repo overhaul, V1
 
@@ -102,8 +102,8 @@ The `Every task` command of `AGENTS.md` runs before each commit. The overhaul ad
 
 ```
 Doc checks:  uv run pytest -q tests/test_docs.py
-Milestones:  gh api 'repos/julian-perge/bustin-out-recomp/milestones?state=all' --jq '.[] | [.title,.state,.open_issues,.closed_issues] | @tsv'
-Triage list: gh issue list --repo julian-perge/bustin-out-recomp --label needs-triage --state open --json number,title,milestone
+Milestones:  gh api 'repos/julian-perge/bustin-out-decomp/milestones?state=all' --jq '.[] | [.title,.state,.open_issues,.closed_issues] | @tsv'
+Triage list: gh issue list --repo julian-perge/bustin-out-decomp --label needs-triage --state open --json number,title,milestone
 Stale words: rg -n 'configure\.py|ninja|docs/batches|papercuts\.md|superpowers' docs/METHODOLOGY.md AGENTS.md
 ```
 
@@ -170,7 +170,7 @@ GitHub state (milestones, issues, labels) has no test. Each task that changes it
 
 1. `CODING_STANDARDS.md` states `S1` to `S4` with the text of R1, and `uv run pytest -q tests/test_docs.py` passes.
 2. The reviewer's final report form in `.claude/agents/reviewer.md` has a pass or fail per rule, and the PR template has one section per rule (checked by test 1).
-3. `CONTRIBUTING.md` and the three issue forms exist. After the merge, `gh api repos/julian-perge/bustin-out-recomp/community/profile --jq '.files.contributing.url, .files.pull_request_template.url'` prints two URLs.
+3. `CONTRIBUTING.md` and the three issue forms exist. After the merge, `gh api repos/julian-perge/bustin-out-decomp/community/profile --jq '.files.contributing.url, .files.pull_request_template.url'` prints two URLs.
 4. The stale-words command of "Commands" prints nothing.
 5. The three reader docs exist in `docs/` and tests 3 and 4 pass.
 6. The milestones command lists M0 to M7, with M0 to M4 closed and issues #1 to #10 in M5. ADR-0018 is in `docs/adr/` and in its index.

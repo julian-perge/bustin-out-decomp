@@ -20,7 +20,7 @@ The full setup (Ghidra, the XBE loader, ghidra-mcp, the delinker and wibo) is no
 
 ## Find and claim work
 
-- Work is tracked in [GitHub issues](https://github.com/julian-perge/bustin-out-recomp/issues). Each open issue has one label that says its state, such as `needs-triage` or `ready-for-agent`. The labels are explained in [docs/agents/workflow.md](docs/agents/workflow.md), "Labels".
+- Work is tracked in [GitHub issues](https://github.com/julian-perge/bustin-out-decomp/issues). Each open issue has one label that says its state, such as `needs-triage` or `ready-for-agent`. The labels are explained in [docs/agents/workflow.md](docs/agents/workflow.md), "Labels".
 - Open an issue with one of the forms: Task, Tool bug or Match claim. A blank issue is allowed too. Each form sets the label `needs-triage`.
 - Before you match functions or a class, open a Match claim with the addresses or the class, the planned source file and the GameCube donor's name when there is one. The maintainer assigns the claim to you at triage, so that two people do not match the same code.
 
