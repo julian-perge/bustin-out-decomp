@@ -1,4 +1,4 @@
-Source issue: [#56 Run the agent-skills workflow on the current layout, on both machines](https://github.com/julian-perge/bustin-out-recomp/issues/56)
+Source issue: [#56 Run the agent-skills workflow on the current layout, on both machines](https://github.com/julian-perge/bustin-out-decomp/issues/56)
 
 # Spec: agent-skills workflow on the current layout, on both machines, V1
 

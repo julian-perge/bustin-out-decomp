@@ -41,7 +41,7 @@ Before each commit, run `uv run pytest -q && uv run ruff check . && uv run pytho
 
 ## Workflow
 
-- Tasks are tracked in GitHub Issues for julian-perge/bustin-out-recomp, with the `gh` CLI. Each task is one sub-issue. `tasks/` is git-ignored scratch.
+- Tasks are tracked in GitHub Issues for julian-perge/bustin-out-decomp, with the `gh` CLI. Each task is one sub-issue. `tasks/` is git-ignored scratch.
 - Specs are files at `spec/<issue>-<slug>.md`, not `SPEC.md`.
 - ADRs go in `docs/adr/`. Read `GLOSSARY.md` and `docs/adr/` (those that exist) before design work.
 - Before other work in this repo, read all of `docs/agents/workflow.md`.

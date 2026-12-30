@@ -72,7 +72,7 @@ The user made these on 2026-11-14, after the statement. They replace the earlier
 
 ## Facts found on 2026-11-14
 
-- The GitHub repo `julian-perge/bustin-out-recomp` exists, is public and is empty. The local
+- The GitHub repo `julian-perge/bustin-out-decomp` exists, is public and is empty. The local
   repo has it as the remote `origin`. Nothing is pushed.
 - Git tracks no disc image, archive, XDK file, Ghidra project or build output, now or in the
   history. `.gitignore` covers them.
