@@ -68,7 +68,7 @@ Code that no function covers is invisible to the units and to the namer (F-0016,
 3. `tools/create-functions.sh` adds a row to `config/symbols.txt` for each candidate in which it finds no mistake. The reasons for a reject:
    - `inside-function`: an existing function reaches the address by a jump, and nothing calls it. The function would lose that part of its body.
    - `inside-instruction`: the address is inside an instruction of other code. A `0xCC` operand byte looks like padding.
-   - `falls-into`: the code before the address goes on into it, and nothing calls it. A `0xCC` can end an SSE instruction.
+   - `falls-into`: the code before the address goes on into it, and nothing calls it or points at it. A `0xCC` can end an SSE instruction. A plain number in an instruction does not count as a pointer, because it is often a size or a flag.
    - Each other kind of `hemo check`, such as bytes that do not decode, or data.
 
    The addresses and the reasons are in `build/create-functions-rejected.txt`. A real function can be among them: one that is only reached by a jump from another function, or one behind the byte table of a `switch`. Read the code, then add its row by hand. A new start that is called takes its code from the function around it, so the command also corrects the sizes that change and prints them. Look at a new start that only a new function jumps to: it can be a return that the two share.
@@ -192,6 +192,7 @@ The user starts the run after `preflight` passes. Every run is in Code Mode, so 
 Then the user types `/goal ` by hand, pastes the condition of `docs/research/11-overnight-prompt.md` after it and presses Enter. A pasted block that starts with the word `/goal` is sent as plain text and sets no goal. The rehearsals of 2026-11-25 and 2026-12-01 ran that way: no goal was set, and none came back after a resume. The `/goal active` indicator shows that the goal is set, and `/goal` alone prints the condition. After a stop, `claude --continue` with the same two options restores the goal, but it starts no turn, so the user then types `continue`.
 
 `config/overnight-settings.json` adds allow rules for the routine commands and deny rules for the writes of names and functions, the rebuild, the delink, `hemo export`, a merge of the pull request, a forced link, a force push and the common written forms of a push to `main`. The rules for `sync apply`, `names set` and `names clear` also match an option before the subcommand. `tests/test_overnight_settings.py` checks sample commands against the rules. Its lists merge with those of `.claude/settings.json`. `.claude/settings.json` gets no deny rule, so the daytime rebuild still works. A deny rule matches the command as it is written, so a push to `main` that is written another way is not blocked by it. Forms such as `uv run --quiet python -m bodecomp.sync apply` match no allow rule and no deny rule, and the auto-mode classifier judges them.
+
 ### Commands
 
 - `uv run python -m bodecomp.overnight preflight`: one line per check, then `preflight: pass`, or `preflight: fail` with exit 1. The checks: no tracked file has an uncommitted change, `main` equals `origin/main` after `git fetch origin main`, `orig/default.xbe` has the expected SHA-256, `build/target`, `build/strings.tsv`, `tools/wibo` and `tools/xdk` exist, `hemo info` can read the game and the names, `gh auth status` passes, no open `ghidra-writer` issue is assigned, and the gate of `AGENTS.md` ("Every task") passes. The user runs it before the night, and the lead runs it again as its first step.
@@ -286,6 +287,7 @@ A match from `generate` proves the bytes, not that the source is plausible, and 
 ## Matched names
 
 A function whose C++ compiles to its original bytes takes the `matched` tier (ADR-0011). Matchers do not write `config/symbols.txt`. A function whose source uses placeholder names (`S_00018390::fn_00018390`) keeps its `auto` name, and only `config/functions.csv` records its match (ADR-0011). The lead records a match only after its function has passed the full gate on `main`, with `uv run python -m bodecomp.names set 0xADDRESS NAME src/PATH.cpp`, where NAME is the VC71 decorated name, or the plain name of a C function. The tool sets the tier from the `src/` evidence. It refuses a source file that does not exist, and an address that `config/functions.csv` does not list as `matched` from that same file. It replaces an `auto`, `gc` or `string` name, and appends ` was:OLDNAME` to the evidence when the old name was not `auto`. `names check` also checks matched entries, including that each source file exists and that `config/functions.csv` still lists the function as `matched` from it.
+
 ## Answering common questions
 
 Commands of hemo, in the shell or as `mcp__hemo__` tools. The skill `hemo` has the full table and says how to read the answers.
