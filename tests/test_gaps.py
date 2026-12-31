@@ -1,5 +1,10 @@
+from pathlib import Path
+
+import pytest
+
+from bodecomp import gaps, hemo
 from bodecomp.gaps import Gap, candidates, find_gaps, main, summarize
-from bodecomp.symbols import Entry, write_symbols
+from bodecomp.symbols import Entry, read_symbols, write_symbols
 from tests.xbebuild import build_xbe
 
 
@@ -95,3 +100,142 @@ def test_report_command_prints_the_totals(tmp_path, capsys):
 def test_a_function_span_stops_at_the_next_function_start():
     functions = [(0x1000, 0x40), (0x1010, 0x10)]
     assert find_gaps(0x1000, 0x1040, functions) == [Gap(0x1020, 0x1040)]
+
+
+class Hemo:
+    """Stands in for hemo.rows. `wrong` maps an address to the kind of its finding
+    and the start that causes it, and `bodies` gives the size and the target of the
+    functions that the trial file adds or changes."""
+
+    def __init__(self, symbols, wrong, bodies):
+        self.symbols, self.wrong, self.bodies = symbols, wrong, bodies
+
+    def __call__(self, command, *args):
+        path = Path(args[args.index("--symbols") + 1])
+        entries = [e for e in read_symbols(path) if e.kind == "function"]
+        starts = {e.address for e in entries}
+        if command == "check":
+            found = [
+                {"address": f"0x{a:08X}", "kind": kind, "why": "because"}
+                for a, (kind, cause) in self.wrong.items()
+                if a in starts and cause in starts
+            ]
+            size = {"address": "0x00011030", "kind": "size", "why": "no size yet"}
+            return [{"findings": len(found) + 1}, *found, size]
+        rows = []
+        for e in entries:
+            size, target = e.size, None
+            if path != self.symbols:
+                size, target = self.bodies.get(e.address, (size, None))
+            if size is not None:
+                rows.append(
+                    {
+                        "address": f"0x{e.address:08X}",
+                        "size": size,
+                        "thunk": target is not None,
+                        "target": target and f"0x{target:08X}",
+                    }
+                )
+        return rows
+
+
+ROWS = [
+    Entry(0x11000, "function", 64, "UpdateHud", "string", "string:0x002EF6D8"),
+    Entry(0x11010, "data", 0, "RtlUnwind_00011010", "sdk", "xbe-loader"),
+    Entry(0x11080, "function", 8, "FUN_00011080", "auto", ""),
+]
+
+
+def create(tmp_path, monkeypatch, wanted, wrong=None, bodies=None):
+    symbols = tmp_path / "symbols.txt"
+    write_symbols(symbols, ROWS)
+    fake = Hemo(symbols, wrong or {}, bodies or {})
+    monkeypatch.setattr(hemo, "rows", fake)
+    monkeypatch.setattr(gaps, "TRIAL", tmp_path / "trial.txt")
+    monkeypatch.setattr(gaps, "REJECTED", tmp_path / "rejected.txt")
+    listed = tmp_path / "list.txt"
+    listed.write_text("".join(f"{a:08X}\n" for a in wanted))
+    code = main(["create", "--symbols", str(symbols), "--list", str(listed)])
+    assert not (tmp_path / "trial.txt").exists()
+    return code, read_symbols(symbols)
+
+
+def test_create_adds_a_row_and_takes_the_sizes_from_hemo(tmp_path, monkeypatch, capsys):
+    bodies = {0x11030: (12, None), 0x11000: (48, None)}
+    code, rows = create(tmp_path, monkeypatch, [0x11030, 0x11080], bodies=bodies)
+    assert code == 0
+    # The function around the new one is shorter now and keeps its name, and the data
+    # row and the start that was there already stay as they are.
+    assert rows == [
+        Entry(0x11000, "function", 48, "UpdateHud", "string", "string:0x002EF6D8"),
+        ROWS[1],
+        Entry(0x11030, "function", 12, "FUN_00011030", "auto", ""),
+        ROWS[2],
+    ]
+    out = capsys.readouterr().out
+    assert "functions created 1, rejected 0" in out
+    assert "0x00011000 UpdateHud has 48 bytes now" in out
+
+
+def test_create_rejects_a_wrong_start_with_the_reason(tmp_path, monkeypatch, capsys):
+    wrong = {0x11031: ("inside-instruction", 0x11000)}
+    code, rows = create(tmp_path, monkeypatch, [0x11031], wrong)
+    assert (code, rows) == (0, ROWS)
+    assert (tmp_path / "rejected.txt").read_text() == (
+        "00011031 inside-instruction: because\n"
+    )
+    assert "functions created 0, rejected 1\n  inside-instruction 1" in (
+        capsys.readouterr().out
+    )
+
+
+def test_create_keeps_a_start_that_only_a_wrong_start_runs_into(tmp_path, monkeypatch):
+    wrong = {
+        0x11031: ("inside-instruction", 0x11000),
+        0x11040: ("falls-into", 0x11031),
+        0x11050: ("falls-into", 0x11040),
+    }
+    _, rows = create(tmp_path, monkeypatch, [0x11031, 0x11040, 0x11050], wrong)
+    assert {e.address for e in rows} - {e.address for e in ROWS} == {0x11040}
+
+
+def test_create_names_a_thunk_after_its_target(tmp_path, monkeypatch):
+    bodies = {a: (5, 0x11080) for a in (0x11030, 0x11040)}
+    _, rows = create(tmp_path, monkeypatch, [0x11030, 0x11040], bodies=bodies)
+    assert [e.name for e in rows if e.address in bodies] == [
+        "thunk_FUN_00011080_00011030",
+        "thunk_FUN_00011080_00011040",
+    ]
+
+
+def test_create_names_a_thunk_after_the_last_target_of_its_chain(tmp_path, monkeypatch):
+    bodies = {0x11030: (5, 0x11040), 0x11040: (5, 0x11080)}
+    _, rows = create(tmp_path, monkeypatch, [0x11030, 0x11040], bodies=bodies)
+    assert {e.name for e in rows if e.address in bodies} == {
+        "thunk_FUN_00011080_00011030",
+        "thunk_FUN_00011080_00011040",
+    }
+
+
+def test_create_gives_a_thunk_of_an_import_the_name_that_relink_looks_for(
+    tmp_path, monkeypatch
+):
+    bodies = {0x11030: (6, 0x11010)}
+    _, rows = create(tmp_path, monkeypatch, [0x11030], bodies=bodies)
+    assert rows[2] == Entry(
+        0x11030, "function", 6, "thunk_RtlUnwind", "sdk", "xbe-loader"
+    )
+
+
+def test_create_changes_nothing_when_hemo_does_not_know_the_function(
+    tmp_path, monkeypatch, capsys
+):
+    bodies = {0x11030: (None, None)}
+    code, rows = create(tmp_path, monkeypatch, [0x11030], bodies=bodies)
+    assert (code, rows) == (1, ROWS)
+    assert "Unset HEMO_FACTS" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("address", [0x11000, 0x11080])
+def test_create_leaves_a_function_that_is_there_already(tmp_path, monkeypatch, address):
+    assert create(tmp_path, monkeypatch, [address]) == (0, ROWS)

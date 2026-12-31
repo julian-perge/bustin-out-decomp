@@ -2,16 +2,20 @@ from __future__ import annotations
 
 import argparse
 import sys
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from bodecomp.symbols import read_symbols
+from bodecomp import hemo
+from bodecomp.symbols import Entry, make_unique, read_symbols, write_symbols
 from bodecomp.xbe import Xbe
 
 PAD = 0xCC
 ALIGN = 16
 CANDIDATES = Path("build/target/candidates.txt")
 STARTS = Path("build/target/starts.txt")
+TRIAL = Path("build/symbols-trial.txt")
+REJECTED = Path("build/create-functions-rejected.txt")
 
 
 @dataclass(frozen=True)
@@ -33,7 +37,7 @@ def find_gaps(
     text_start: int, text_end: int, functions: list[tuple[int, int]]
 ) -> list[Gap]:
     # A size in symbols.txt counts the addresses in a function's body, which
-    # Ghidra can split into separate ranges, so a span that runs past the next
+    # can be in separate ranges, so a span that runs past the next
     # function start is cut there instead of hiding the code after it.
     ordered = sorted(functions)
     starts = [address for address, _ in ordered[1:]] + [text_end]
@@ -81,12 +85,113 @@ def write_addresses(path: Path, addresses: list[int]) -> None:
     path.write_text("".join(f"{a:08X}\n" for a in addresses))
 
 
+def _bodies(symbols: Path) -> dict[int, dict]:
+    listed = hemo.rows("funcs", "--limit", "0", "--symbols", str(symbols))
+    return {int(row["address"], 16): row for row in listed}
+
+
+def _new_entry(address: int, bodies: dict[int, dict], named: dict[int, str]) -> Entry:
+    """Return the row of a new function. `named` has the SDK names by address.
+
+    A thunk is named after the last target of its chain (F-0005), and `relink`
+    finds an import by the name thunk_<import>. make_unique adds the function's
+    own address when several thunks have the same target.
+    """
+    end, passed = address, set()
+    while end in bodies and bodies[end]["target"] and end not in passed:
+        passed.add(end)
+        end = int(bodies[end]["target"], 16)
+    size = bodies[address]["size"]
+    if not passed:
+        return Entry(address, "function", size, f"FUN_{address:08x}", "auto", "")
+    if end in named:
+        name = "thunk_" + named[end].removesuffix(f"_{end:08X}")
+        return Entry(address, "function", size, name, "sdk", "xbe-loader")
+    return Entry(address, "function", size, f"thunk_FUN_{end:08x}", "auto", "")
+
+
+def create(
+    symbols: Path, addresses: list[int], trial: Path
+) -> tuple[list[Entry], list[tuple[int, str, str]]]:
+    """Return the rows of `symbols` with a function at each good address, and the
+    address, the kind and the reason of each rejected one. `symbols` stays as it is.
+
+    `hemo check` judges the starts in `trial`, a copy of `symbols` with all of them.
+    """
+    entries = read_symbols(symbols)
+    known = {e.address for e in entries if e.kind == "function"}
+    wanted = sorted(set(addresses) - known)
+    rejected = []
+    while True:
+        rows = [Entry(a, "function", 1, f"FUN_{a:08x}", "auto", "") for a in wanted]
+        write_symbols(trial, [*entries, *rows])
+        # The first row has the counts. The size of a new row is not known yet.
+        found = {
+            int(f["address"], 16): f
+            for f in hemo.rows("check", "--limit", "0", "--symbols", str(trial))[1:]
+            if f["address"] and f["kind"] != "size"
+        }
+        wrong = [found[a] for a in wanted if a in found]
+        # A wrong start can be the reason that code runs into a good one, so the
+        # starts that are wrong by themselves go first.
+        wrong = [f for f in wrong if f["kind"] != "falls-into"] or wrong
+        if not wrong:
+            break
+        rejected += [(int(f["address"], 16), f["kind"], f["why"]) for f in wrong]
+        gone = {address for address, _, _ in rejected}
+        wanted = [a for a in wanted if a not in gone]
+
+    before, after = _bodies(symbols), _bodies(trial)
+    out = []
+    for e in entries:
+        # A new start takes code from the function around it.
+        old, new = before.get(e.address), after.get(e.address)
+        if e.kind == "function" and old and new and old["size"] != new["size"]:
+            e = replace(e, size=new["size"])
+        out.append(e)
+    named = {e.address: e.name for e in entries if e.tier == "sdk"}
+    for address in wanted:
+        if address not in after:
+            raise hemo.HemoError(
+                f"hemo funcs does not list 0x{address:08X}. "
+                "Unset HEMO_FACTS, which fixes the functions for a test."
+            )
+        out.append(_new_entry(address, after, named))
+    return make_unique(out), sorted(rejected)
+
+
+def _create(symbols: Path, addresses: list[int]) -> int:
+    old = read_symbols(symbols)
+    TRIAL.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        new, rejected = create(symbols, addresses, TRIAL)
+    except hemo.HemoError as error:
+        print(error, file=sys.stderr)
+        return 1
+    finally:
+        TRIAL.unlink(missing_ok=True)
+    write_symbols(symbols, new)
+    REJECTED.write_text(
+        "".join(f"{a:08X} {kind}: {why}\n" for a, kind, why in rejected)
+    )
+    sizes = {(e.address, e.kind): e.size for e in old}
+    changed = [e for e in new if sizes.get((e.address, e.kind), e.size) != e.size]
+    kinds = Counter(kind for _, kind, _ in rejected)
+    print(f"functions created {len(new) - len(old)}, rejected {len(rejected)}")
+    for kind, count in sorted(kinds.items()):
+        print(f"  {kind} {count}")
+    for e in changed:
+        print(f"  0x{e.address:08X} {e.name} has {e.size} bytes now")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m bodecomp.gaps")
-    parser.add_argument("command", choices=("candidates", "starts", "report"))
+    parser.add_argument("command", choices=("candidates", "starts", "report", "create"))
     parser.add_argument("--xbe", type=Path, default=Path("orig/default.xbe"))
     parser.add_argument("--symbols", type=Path, default=Path("config/symbols.txt"))
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--list", type=Path, default=CANDIDATES)
     args = parser.parse_args(argv)
     functions = [e for e in read_symbols(args.symbols) if e.kind == "function"]
 
@@ -96,6 +201,10 @@ def main(argv: list[str] | None = None) -> int:
         write_addresses(out, starts)
         print(f"wrote {len(starts)} function starts to {out}")
         return 0
+
+    if args.command == "create":
+        lines = args.list.read_text().split()
+        return _create(args.symbols, [int(line, 16) for line in lines])
 
     xbe = Xbe.parse(args.xbe.read_bytes())
     section = next(s for s in xbe.sections if s.name == ".text")
