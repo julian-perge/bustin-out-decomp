@@ -1936,3 +1936,10 @@ M2b Task 7 (2026-10-12) created 0x9C6B0 as a 9114-byte function ending at 0x9EA4
 - Checked: hemo (2026-12-31): `hemo dis 0x00105D20 --len 80`, `hemo dis 0x00105BC5 --len 40`, `hemo func` and `hemo refs`
 - Evidence: `MOV dword ptr [EBP + -0x34],EDX` at 0x00105D4D goes on into 0x00105D50, which begins with `ADD EAX,0x4` and writes to `[EBP + -0x20]` without setting up EBP or EAX. No reference leads to it, and it ends with a call of `__SEH_epilog` and `RET 0xc`. The code before it, from 0x00105BC5, is in no function and begins with two pushes and a call of `__SEH_prolog`. So 0x00105BC5 is the start of the whole function, inferred from this pair. `hemo check` does not name this row, because it looks only at the code before a start that a function reaches. `tools/create-functions.sh` decodes those bytes too, and rejects 0x00105D50 when its row is missing.
 - Next: the user decides if a row 0x00105BC5 replaces 0x00105D50. Then make the units again.
+
+## F-0278 Ten functions in symbols.txt have a size that is smaller than their body
+- Status: open
+- Addresses: 0x00012F80, 0x00020EF0, 0x00069CC0, 0x0006F4F0, 0x000700C0, 0x00091CA0, 0x00100315, 0x0018FF20, 0x00243DE0, 0x0026896E
+- Checked: hemo (2026-12-31): `hemo check` for all ten, `hemo dis` for 0x00012F80
+- Evidence: the sizes in `config/symbols.txt` come from Ghidra. For nine of the ten Ghidra stopped inside the function and left a bookmark there, such as "Failed to disassemble at 00012f81 due to conflicting instruction at 00012f84". For 0x00243DE0 it missed three targets of the switch at 0x00243ECE. hemo decodes the bodies in full: 0x00012F80 has 74 bytes and the row says 1, and 0x000700C0 has 675 and the row says 14. `bodecomp.split` cuts the units at the function starts and does not read the sizes, so the units and the matches stay the same. The size does change `gaps report` and `gaps candidates`, which count the rest of such a body as a gap. Because of these rows `hemo check` ends with 1.
+- Next: the user decides if the ten sizes are set to what `hemo check` prints.

@@ -74,7 +74,7 @@ Code that no function covers is invisible to the units and to the namer (F-0016,
    The addresses and the reasons are in `build/create-functions-rejected.txt`. A real function can be among them: one that is only reached by a jump from another function, or one behind the byte table of a `switch`. Read the code, then add its row by hand. A new start that is called takes its code from the function around it, so the command also corrects the sizes that change and prints them. Look at a new start that only a new function jumps to: it can be a return that the two share.
 4. Commit `config/symbols.txt`, then make the units again ("Delink and re-link").
 
-To remove a function or to change a start by hand, edit its row and run `hemo check`. It prints each row whose start is wrong or whose size is not that of its body, and ends with 1 when there is one. Today it ends with 1 in any case, because of the two wrong starts of F-0276. It accepts a start at the target of a jump inside another function, and a start that code of no function goes on into (F-0277). `tools/create-functions.sh` with a file that lists the address rejects both, so use that for a new start.
+To remove a function or to change a start by hand, edit its row and run `hemo check`. It prints each row whose start is wrong or whose size is not that of its body, and ends with 1 when there is one. Today it ends with 1 in any case, because of the two wrong starts of F-0276 and the ten old sizes of F-0278. It accepts a start at the target of a jump inside another function, and a start that code of no function goes on into (F-0277). `tools/create-functions.sh` with a file that lists the address rejects both, so use that for a new start.
 
 ## SDK names
 
