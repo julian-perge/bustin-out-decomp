@@ -18,7 +18,7 @@ Every question about the original code went through a Ghidra project of 21,741 f
 ## Decision
 
 1. **hemo answers the questions of ADR-0003.** Functions, references, strings, instructions and C come from `hemo`, in the shell or as the MCP tools `mcp__hemo__*`. A raw search result stays preliminary until hemo confirms it. The old findings keep `ghidra-mcp` in their `Checked` line, and new ones say `hemo`.
-2. **`config/symbols.txt` is the only place of a name.** An edit there shows in the next answer, so nothing is synced. A function start is a row of kind `function`. `tools/create-functions.sh` adds rows for new functions, and `hemo check` says which rows are wrong.
+2. **`config/symbols.txt` is the only place of a name.** An edit there shows in the next answer, so nothing is synced. A function start is a row of kind `function`. `tools/create-functions.sh` adds rows for new functions, and `hemo check` finds wrong rows, though not all of them (F-0277).
 3. **There is no lock.** The `ghidra-writer` label and its check are gone, because no shared project is left. Each worktree has its own `config/symbols.txt`, and git shows when two branches change the same row. One `namer` at a time still writes names.
 4. **The target objects come from `hemo export`.** `tools/delink.sh` and `tools/export-strings.sh` call it. `bodecomp.unitsplit` cuts the units as before, and the re-link gate of ADR-0006 stays.
 5. **The session hook and `overnight preflight` run `hemo info`.** That replaces the check of the server and the freshness of the project.
@@ -29,7 +29,8 @@ Every question about the original code went through a Ghidra project of 21,741 f
 Checked on 2026-12-30 on Windows, with hemo reading the facts that Ghidra gave for this game (its test variable `HEMO_FACTS`):
 
 - From an empty `build/`, `relocs.tsv`, `symbols.tsv`, `strings.tsv` and all 19,804 units have the bytes of those made with Ghidra. The re-link has 0 mismatched bytes, `match --check` gives 4,692 matched and 195 parked, and `trivial generate` writes the same files as on `main`.
-- A trial took 148 function rows out of `config/symbols.txt`. `gaps create` gave all of them back with their sizes, and rejected 5 planted wrong starts. This one ran without `HEMO_FACTS`.
+- `tools/create-functions.sh` ran on the 24 candidates of today's `config/symbols.txt`, without `HEMO_FACTS`. It rejects the 11 that a function reaches by a jump, 0x000C3BF0 and 0x001C5D50, and no existing row changes. The other 11 are complete functions (F-0026).
+- Two trials each took one half of the 18,403 functions with an automatic name out of `config/symbols.txt`. Of the 17,903 that were candidates, `gaps create` gave 17,413 starts back, 131 of them with another size than today, for example a thunk whose body now holds a rejected target. It rejected 488 that another function reaches by a jump and nothing calls, 0x00105D50 with good reason (F-0277), and 0x001F1030, which stands behind a byte table. It also made 10 starts at a return that a missing function jumps to, because that function was new too. This ran without `HEMO_FACTS`.
 - One matcher session with hemo matched 0x00023EB0 in a copy of the repo that did not hold the answer.
 - No Java process started in any of these runs.
 
