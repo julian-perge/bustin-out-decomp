@@ -24,6 +24,17 @@ Every question about the original code went through a Ghidra project of 21,741 f
 5. **The session hook and `overnight preflight` run `hemo info`.** That replaces the check of the server and the freshness of the project.
 6. **The project permissions approve the read-only tools of hemo in advance.** `export` is not one of them.
 
+## What was checked, and what the merge waits for
+
+Checked on 2026-12-30 on Windows, with hemo reading the facts that Ghidra gave for this game (its test variable `HEMO_FACTS`):
+
+- From an empty `build/`, `relocs.tsv`, `symbols.tsv`, `strings.tsv` and all 19,804 units have the bytes of those made with Ghidra. The re-link has 0 mismatched bytes, `match --check` gives 4,692 matched and 195 parked, and `trivial generate` writes the same files as on `main`.
+- A trial took 148 function rows out of `config/symbols.txt`. `gaps create` gave all of them back with their sizes, and rejected 5 planted wrong starts. This one ran without `HEMO_FACTS`.
+- One matcher session with hemo matched 0x00023EB0 in a copy of the repo that did not hold the answer.
+- No Java process started in any of these runs.
+
+Open: with its own facts, the hemo of today refuses `hemo export`, because it does not find the data and the strings yet. `tools/delink.sh` and `tools/export-strings.sh` then stop and keep the old files. The merge waits for a hemo that passes the first check without `HEMO_FACTS`.
+
 ## How hemo is installed, and which version
 
 hemo is one program, `hemo` or `hemo.exe`. `docs/WORKFLOW.md`, "hemo", says how to build it and where to put it. No version number is pinned while hemo has no releases: this ADR was checked with hemo 0.1.0 from hemolysis at commit baf23a7, and `config/hemo/README.md` names the commit of the tables. `hemo info` prints the version in use.
