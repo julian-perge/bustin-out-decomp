@@ -126,12 +126,18 @@ def _ask(symbols: Path, command: str, addresses: list[int], *options: str) -> li
 
 
 def _used(symbols: Path, addresses: list[int], how: str = "") -> set[int]:
-    """Return the addresses with a reference whose type has `how` in it."""
     return {
         int(row["at"], 16)
         for row in _ask(symbols, "refs", addresses, "--limit", "0")
-        if any(how in ref["type"] for ref in row["refs"])
+        if any(
+            how in ref["type"] and not _could_be_a_size_or_a_flag(ref)
+            for ref in row["refs"]
+        )
     }
+
+
+def _could_be_a_size_or_a_flag(ref: dict) -> bool:
+    return ref.get("number", False)
 
 
 def _inside_functions(symbols: Path, addresses: list[int]) -> list[Reject]:
@@ -158,7 +164,13 @@ def _inside_other_code(trial: Path, starts: list[int]) -> list[Reject]:
     """
     gaps = hemo.rows("funcs", "--gaps", "--limit", "0", "--symbols", str(trial))
     begins = {int(g["end"], 16) + 1: int(g["start"], 16) for g in gaps if "end" in g}
-    lead_in = {a: max(begins.get(a, 0), a - LEAD_IN) for a in starts}
+    sections = [int(s["start"], 16) for s in hemo.rows("info")[0]["sections"]]
+    lead_in = {}
+    for start in starts:
+        section = max((s for s in sections if s <= start), default=0)
+        begin = max(begins.get(start, 0), section, start - LEAD_IN)
+        if begin < start:
+            lead_in[start] = begin
     found = []
     while lead_in:
         places = sorted(set(lead_in.values()))

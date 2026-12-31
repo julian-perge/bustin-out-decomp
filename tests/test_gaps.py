@@ -135,6 +135,8 @@ class Hemo:
         return {"at": f"0x{at:08X}", "size": end - at, "instructions": code}
 
     def __call__(self, command, *args):
+        if command == "info":
+            return [{"sections": [{"start": f"0x{a:08X}"} for a in SECTIONS]}]
         path = Path(args[args.index("--symbols") + 1])
         entries = [e for e in read_symbols(path) if e.kind == "function"]
         starts = {e.address for e in entries}
@@ -144,7 +146,10 @@ class Hemo:
         if command == "refs":
             types = [(a, [self.refs[a]] if a in self.refs else []) for a in asked]
             return [
-                {"at": f"0x{a:08X}", "refs": [{"type": t} for t in found]}
+                {
+                    "at": f"0x{a:08X}",
+                    "refs": [{"type": t, "number": t == NUMBER} for t in found],
+                }
                 for a, found in types
             ]
         if command == "dis":
@@ -186,6 +191,8 @@ ROWS = [
     Entry(0x11080, "function", 8, "FUN_00011080", "auto", ""),
 ]
 STRAY = 0x11101
+SECTIONS = [0x11000, 0x11200]
+NUMBER = "DATA by a plain number"
 
 
 def create(tmp_path, monkeypatch, wanted, wrong=None, bodies=None, **answers):
@@ -274,6 +281,11 @@ MULSS, PUSH, RET, PAD = (4, "MULSS XMM1,XMM4"), (5, "PUSH 0x1"), (1, "RET"), (1,
         ({0x1110C: MULSS}, {}, "falls-into: 0x0001110C MULSS XMM1,XMM4"),
         ({0x1110D: PUSH}, {}, "inside-instruction: 0x0001110D PUSH 0x1"),
         ({0x1110C: MULSS}, {0x11110: "DATA"}, None),
+        (
+            {0x1110C: MULSS},
+            {0x11110: NUMBER},
+            "falls-into: 0x0001110C MULSS XMM1,XMM4",
+        ),
         ({0x1110E: RET, 0x1110F: PAD}, {}, None),
         ({0x1110F: RET}, {}, None),
     ],
@@ -293,20 +305,30 @@ def test_create_reads_the_code_of_no_function_before_a_start(
     )
 
 
+def test_create_does_not_look_before_the_section_of_a_start(tmp_path, monkeypatch):
+    stray = {0x111FC: MULSS, 0x11200: MULSS}
+    bodies = {0x11200: (12, None)}
+    _, rows = create(tmp_path, monkeypatch, [0x11200], bodies=bodies, stray=stray)
+    assert (tmp_path / "rejected.txt").read_text() == ""
+    assert 0x11200 in {e.address for e in rows}
+
+
 @needs_hemo_and_game
 def test_create_on_the_real_names_rejects_every_wrong_candidate(tmp_path, monkeypatch):
     monkeypatch.delenv("HEMO_FACTS", raising=False)
     monkeypatch.chdir(ROOT)
     symbols, listed = Path("config/symbols.txt"), tmp_path / "candidates.txt"
     assert main(["candidates", "--out", str(listed)]) == 0
-    # A jump target inside FUN_0006f148, whose byte before it is no padding.
-    wanted = [int(a, 16) for a in listed.read_text().split()] + [0x0006F16C]
+    jump_target_in_fun_0006f148, first_byte_of_text = 0x0006F16C, 0x00011000
+    wanted = [int(a, 16) for a in listed.read_text().split()]
+    wanted += [jump_target_in_fun_0006f148, first_byte_of_text]
     rows, rejected = gaps.create(symbols, wanted, tmp_path / "trial.txt")
     kinds = {address: kind for address, kind, _ in rejected}
+    assert first_byte_of_text in {e.address for e in rows}
     assert kinds.pop(0x000C3BF0) == "falls-into"
     assert kinds.pop(0x001C5D50) == "inside-instruction"
     assert set(kinds.values()) == {"inside-function"}
-    assert {0x0006F16C, 0x0015D6D0, 0x0021E320} <= kinds.keys()
+    assert {jump_target_in_fun_0006f148, 0x0015D6D0, 0x0021E320} <= kinds.keys()
     # No row of today changes, so no function got shorter.
     assert set(read_symbols(symbols)) <= set(rows)
 
