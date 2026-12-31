@@ -5,6 +5,7 @@ import pytest
 from bodecomp import gaps, hemo
 from bodecomp.gaps import Gap, candidates, find_gaps, main, summarize
 from bodecomp.symbols import Entry, read_symbols, write_symbols
+from tests.hemofake import ROOT, needs_hemo_and_game
 from tests.xbebuild import build_xbe
 
 
@@ -105,15 +106,55 @@ def test_a_function_span_stops_at_the_next_function_start():
 class Hemo:
     """Stands in for hemo.rows. `wrong` maps an address to the kind of its finding
     and the start that causes it, and `bodies` gives the size and the target of the
-    functions that the trial file adds or changes."""
+    functions that the trial file adds or changes. `inside` maps an address to the
+    function that reaches it, and `refs` to the type of a reference to it. `stray`
+    has the size and the text of each instruction in code of no function, which
+    begins at STRAY."""
 
-    def __init__(self, symbols, wrong, bodies):
-        self.symbols, self.wrong, self.bodies = symbols, wrong, bodies
+    def __init__(
+        self, symbols, wrong=None, bodies=None, inside=None, refs=None, stray=None
+    ):
+        self.symbols = symbols
+        self.wrong, self.bodies = wrong or {}, bodies or {}
+        self.inside, self.refs, self.stray = inside or {}, refs or {}, stray or {}
+
+    def func(self, at):
+        if at not in self.inside:
+            return {"at": f"0x{at:08X}", "error": "no function has this address in it"}
+        owner = f"0x{self.inside[at]:08X}"
+        return {"at": f"0x{at:08X}", "name": "Owner", "function": owner}
+
+    def dis(self, at, length):
+        code, end = [], at
+        while end in self.stray and end < at + length:
+            size, text = self.stray[end]
+            code.append({"address": f"0x{end:08X}", "text": text})
+            end += size
+        if not code:
+            return {"at": f"0x{at:08X}", "error": "the bytes are no instruction"}
+        return {"at": f"0x{at:08X}", "size": end - at, "instructions": code}
 
     def __call__(self, command, *args):
         path = Path(args[args.index("--symbols") + 1])
         entries = [e for e in read_symbols(path) if e.kind == "function"]
         starts = {e.address for e in entries}
+        asked = [int(a, 16) for a in args if a.startswith("0x")]
+        if command == "func":
+            return [self.func(a) for a in asked]
+        if command == "refs":
+            types = [(a, [self.refs[a]] if a in self.refs else []) for a in asked]
+            return [
+                {"at": f"0x{a:08X}", "refs": [{"type": t} for t in found]}
+                for a, found in types
+            ]
+        if command == "dis":
+            return [self.dis(a, int(args[args.index("--len") + 1])) for a in asked]
+        if "--gaps" in args:
+            return [
+                {"start": f"0x{STRAY:08X}", "end": f"0x{a - 1:08X}"}
+                for a in starts
+                if self.stray and a > STRAY and a not in {e.address for e in ROWS}
+            ]
         if command == "check":
             found = [
                 {"address": f"0x{a:08X}", "kind": kind, "why": "because"}
@@ -144,12 +185,13 @@ ROWS = [
     Entry(0x11010, "data", 0, "RtlUnwind_00011010", "sdk", "xbe-loader"),
     Entry(0x11080, "function", 8, "FUN_00011080", "auto", ""),
 ]
+STRAY = 0x11101
 
 
-def create(tmp_path, monkeypatch, wanted, wrong=None, bodies=None):
+def create(tmp_path, monkeypatch, wanted, wrong=None, bodies=None, **answers):
     symbols = tmp_path / "symbols.txt"
     write_symbols(symbols, ROWS)
-    fake = Hemo(symbols, wrong or {}, bodies or {})
+    fake = Hemo(symbols, wrong, bodies, **answers)
     monkeypatch.setattr(hemo, "rows", fake)
     monkeypatch.setattr(gaps, "TRIAL", tmp_path / "trial.txt")
     monkeypatch.setattr(gaps, "REJECTED", tmp_path / "rejected.txt")
@@ -197,6 +239,91 @@ def test_create_keeps_a_start_that_only_a_wrong_start_runs_into(tmp_path, monkey
     }
     _, rows = create(tmp_path, monkeypatch, [0x11031, 0x11040, 0x11050], wrong)
     assert {e.address for e in rows} - {e.address for e in ROWS} == {0x11040}
+
+
+def test_create_rejects_a_place_that_a_function_jumps_to(tmp_path, monkeypatch):
+    inside, refs = {0x11030: 0x11000}, {0x11030: "UNCONDITIONAL_JUMP"}
+    bodies = {0x11030: (3, None)}
+    code, rows = create(
+        tmp_path, monkeypatch, [0x11030], bodies=bodies, inside=inside, refs=refs
+    )
+    assert (code, rows) == (0, ROWS)
+    assert (tmp_path / "rejected.txt").read_text() == (
+        "00011030 inside-function: in Owner at 0x00011000\n"
+    )
+
+
+def test_create_keeps_a_start_that_is_jumped_to_and_called(tmp_path, monkeypatch):
+    inside, refs = {0x11030: 0x11000}, {0x11030: "UNCONDITIONAL_CALL"}
+    bodies = {0x11030: (3, None), 0x11000: (61, None)}
+    _, rows = create(
+        tmp_path, monkeypatch, [0x11030], bodies=bodies, inside=inside, refs=refs
+    )
+    assert [(e.address, e.size) for e in rows if e.address in bodies] == [
+        (0x11000, 61),
+        (0x11030, 3),
+    ]
+
+
+MULSS, PUSH, RET, PAD = (4, "MULSS XMM1,XMM4"), (5, "PUSH 0x1"), (1, "RET"), (1, "INT3")
+
+
+@pytest.mark.parametrize(
+    ("stray", "refs", "rejected"),
+    [
+        ({0x1110C: MULSS}, {}, "falls-into: 0x0001110C MULSS XMM1,XMM4"),
+        ({0x1110D: PUSH}, {}, "inside-instruction: 0x0001110D PUSH 0x1"),
+        ({0x1110C: MULSS}, {0x11110: "DATA"}, None),
+        ({0x1110E: RET, 0x1110F: PAD}, {}, None),
+        ({0x1110F: RET}, {}, None),
+    ],
+)
+def test_create_reads_the_code_of_no_function_before_a_start(
+    tmp_path, monkeypatch, stray, refs, rejected
+):
+    # The code begins with bytes that are no instruction, and goes on in the start.
+    stray = {**stray, 0x11110: MULSS, 0x11112: MULSS}
+    bodies = {0x11110: (12, None)}
+    _, rows = create(
+        tmp_path, monkeypatch, [0x11110], bodies=bodies, stray=stray, refs=refs
+    )
+    assert (0x11110 in {e.address for e in rows}) == (rejected is None)
+    assert (tmp_path / "rejected.txt").read_text() == (
+        f"00011110 {rejected}\n" if rejected else ""
+    )
+
+
+@needs_hemo_and_game
+def test_create_on_the_real_names_rejects_every_wrong_candidate(tmp_path, monkeypatch):
+    monkeypatch.delenv("HEMO_FACTS", raising=False)
+    monkeypatch.chdir(ROOT)
+    symbols, listed = Path("config/symbols.txt"), tmp_path / "candidates.txt"
+    assert main(["candidates", "--out", str(listed)]) == 0
+    # A jump target inside FUN_0006f148, whose byte before it is no padding.
+    wanted = [int(a, 16) for a in listed.read_text().split()] + [0x0006F16C]
+    rows, rejected = gaps.create(symbols, wanted, tmp_path / "trial.txt")
+    kinds = {address: kind for address, kind, _ in rejected}
+    assert kinds.pop(0x000C3BF0) == "falls-into"
+    assert kinds.pop(0x001C5D50) == "inside-instruction"
+    assert set(kinds.values()) == {"inside-function"}
+    assert {0x0006F16C, 0x0015D6D0, 0x0021E320} <= kinds.keys()
+    # No row of today changes, so no function got shorter.
+    assert set(read_symbols(symbols)) <= set(rows)
+
+
+@needs_hemo_and_game
+def test_create_rejects_a_start_inside_an_instruction_that_only_it_leads_to(
+    tmp_path, monkeypatch
+):
+    # 0x00223DE0 is in the JNZ at 0x00223DDD of FUN_002237f2, and jumps back before it.
+    monkeypatch.delenv("HEMO_FACTS", raising=False)
+    monkeypatch.chdir(ROOT)
+    symbols = tmp_path / "symbols.txt"
+    entries = read_symbols(Path("config/symbols.txt"))
+    write_symbols(symbols, [e for e in entries if e.address != 0x002237F2])
+    _, rejected = gaps.create(symbols, [0x00223DE0], tmp_path / "trial.txt")
+    kinds = [(address, kind) for address, kind, _ in rejected]
+    assert kinds == [(0x00223DE0, "inside-instruction")]
 
 
 def test_create_names_a_thunk_after_its_target(tmp_path, monkeypatch):

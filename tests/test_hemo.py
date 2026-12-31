@@ -1,21 +1,11 @@
 import json
-import os
-import shutil
 from dataclasses import replace
-from pathlib import Path
 
 import pytest
 
 from bodecomp import hemo
 from bodecomp.symbols import read_symbols, write_symbols
-from tests.hemofake import FakeHemo
-
-ROOT = Path(__file__).resolve().parent.parent
-needs_hemo_and_game = pytest.mark.skipif(
-    shutil.which(os.environ.get("HEMO") or "hemo") is None
-    or not (ROOT / "orig/default.xbe").is_file(),
-    reason="no hemo, or no orig/default.xbe",
-)
+from tests.hemofake import ROOT, FakeHemo, needs_hemo_and_game
 
 
 def test_the_variable_hemo_wins_over_the_path(tmp_path, monkeypatch):

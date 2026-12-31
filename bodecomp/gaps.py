@@ -16,6 +16,12 @@ CANDIDATES = Path("build/target/candidates.txt")
 STARTS = Path("build/target/starts.txt")
 TRIAL = Path("build/symbols-trial.txt")
 REJECTED = Path("build/create-functions-rejected.txt")
+LEAD_IN = 64
+BATCH = 1000  # Windows allows 32,767 characters in one command.
+NO_FALL_THROUGH = {"INT3", "JMP", "RET", "RETF", "IRET", "IRETD"}
+
+# The address, the kind and the reason of a rejected start.
+Reject = tuple[int, str, str]
 
 
 @dataclass(frozen=True)
@@ -110,9 +116,80 @@ def _new_entry(address: int, bodies: dict[int, dict], named: dict[int, str]) -> 
     return Entry(address, "function", size, f"thunk_FUN_{end:08x}", "auto", "")
 
 
+def _ask(symbols: Path, command: str, addresses: list[int], *options: str) -> list:
+    """Return the answers for all addresses, which can be too many for one command."""
+    out = []
+    for i in range(0, len(addresses), BATCH):
+        some = [f"0x{a:08X}" for a in addresses[i : i + BATCH]]
+        out += hemo.rows(command, *some, *options, "--symbols", str(symbols))
+    return out
+
+
+def _used(symbols: Path, addresses: list[int], how: str = "") -> set[int]:
+    """Return the addresses with a reference whose type has `how` in it."""
+    return {
+        int(row["at"], 16)
+        for row in _ask(symbols, "refs", addresses, "--limit", "0")
+        if any(how in ref["type"] for ref in row["refs"])
+    }
+
+
+def _inside_functions(symbols: Path, addresses: list[int]) -> list[Reject]:
+    """Reject what an existing function reaches, unless something calls it.
+
+    `hemo check` accepts a start at the target of a jump, and the function would lose
+    that part of its body.
+    """
+    found = [
+        (int(f["at"], 16), "inside-function", f"in {f['name']} at {f['function']}")
+        for f in _ask(symbols, "func", addresses, "--limit", "0")
+        if "error" not in f
+    ]
+    called = _used(symbols, [a for a, _, _ in found], "CALL")
+    return [f for f in found if f[0] not in called]
+
+
+def _inside_other_code(trial: Path, starts: list[int]) -> list[Reject]:
+    """Reject what the code before it goes on into, unless something refers to it.
+
+    `hemo check` knows only the code that another function reaches, so this decodes
+    the bytes before each start. A decoding that begins inside an instruction finds
+    the real ones after a few, so LEAD_IN bytes are enough in a long gap.
+    """
+    gaps = hemo.rows("funcs", "--gaps", "--limit", "0", "--symbols", str(trial))
+    begins = {int(g["end"], 16) + 1: int(g["start"], 16) for g in gaps if "end" in g}
+    lead_in = {a: max(begins.get(a, 0), a - LEAD_IN) for a in starts}
+    found = []
+    while lead_in:
+        places = sorted(set(lead_in.values()))
+        rows = _ask(trial, "dis", places, "--len", str(LEAD_IN))
+        decoded = {int(row["at"], 16): row for row in rows}
+        after_bad_byte = {}
+        for start, begin in lead_in.items():
+            row = decoded[begin]
+            end = begin + row.get("size", 0)
+            if end < start:
+                if end + 1 < start:
+                    after_bad_byte[start] = end + 1
+                continue
+            for i in reversed(row["instructions"]):
+                address = int(i["address"], 16)
+                if address < start:
+                    break
+                end = address
+            why = f"{i['address']} {i['text']}"
+            if end > start:
+                found.append((start, "inside-instruction", why))
+            elif i["text"].split()[0] not in NO_FALL_THROUGH:
+                found.append((start, "falls-into", why))
+        lead_in = after_bad_byte
+    used = _used(trial, [a for a, _, _ in found])
+    return [f for f in found if f[0] not in used]
+
+
 def create(
     symbols: Path, addresses: list[int], trial: Path
-) -> tuple[list[Entry], list[tuple[int, str, str]]]:
+) -> tuple[list[Entry], list[Reject]]:
     """Return the rows of `symbols` with a function at each good address, and the
     address, the kind and the reason of each rejected one. `symbols` stays as it is.
 
@@ -121,8 +198,10 @@ def create(
     entries = read_symbols(symbols)
     known = {e.address for e in entries if e.kind == "function"}
     wanted = sorted(set(addresses) - known)
-    rejected = []
+    rejected = _inside_functions(symbols, wanted)
     while True:
+        gone = {address for address, _, _ in rejected}
+        wanted = [a for a in wanted if a not in gone]
         rows = [Entry(a, "function", 1, f"FUN_{a:08x}", "auto", "") for a in wanted]
         write_symbols(trial, [*entries, *rows])
         # The first row has the counts. The size of a new row is not known yet.
@@ -131,15 +210,17 @@ def create(
             for f in hemo.rows("check", "--limit", "0", "--symbols", str(trial))[1:]
             if f["address"] and f["kind"] != "size"
         }
-        wrong = [found[a] for a in wanted if a in found]
+        wrong = [(a, found[a]["kind"], found[a]["why"]) for a in wanted if a in found]
         # A wrong start can be the reason that code runs into a good one, so the
         # starts that are wrong by themselves go first.
-        wrong = [f for f in wrong if f["kind"] != "falls-into"] or wrong
+        wrong = (
+            [f for f in wrong if f[1] != "falls-into"]
+            or _inside_other_code(trial, wanted)
+            or wrong
+        )
         if not wrong:
             break
-        rejected += [(int(f["address"], 16), f["kind"], f["why"]) for f in wrong]
-        gone = {address for address, _, _ in rejected}
-        wanted = [a for a in wanted if a not in gone]
+        rejected += wrong
 
     before, after = _bodies(symbols), _bodies(trial)
     out = []

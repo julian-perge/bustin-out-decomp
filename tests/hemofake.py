@@ -1,10 +1,24 @@
-"""A stand-in for hemo: a program that logs its arguments and gives fixed answers."""
+"""A stand-in for hemo: a program that logs its arguments and gives fixed answers.
+
+A test that needs the real hemo and the game has the mark needs_hemo_and_game.
+"""
 
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import sys
 from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+needs_hemo_and_game = pytest.mark.skipif(
+    shutil.which(os.environ.get("HEMO") or "hemo") is None
+    or not (ROOT / "orig/default.xbe").is_file(),
+    reason="no hemo, or no orig/default.xbe",
+)
 
 PROGRAM = """
 import json, pathlib, sys

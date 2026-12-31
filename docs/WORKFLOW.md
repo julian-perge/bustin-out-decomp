@@ -65,10 +65,16 @@ Code that no function covers is invisible to the units and to the namer (F-0016,
 
 1. `uv run python -m bodecomp.gaps report` prints the gaps in `.text` (bytes that no function in `symbols.txt` covers) and how many of their bytes are not `0xCC` padding.
 2. `uv run python -m bodecomp.gaps candidates` writes `build/target/candidates.txt`: each 16-byte-aligned address in a gap whose previous byte is padding and whose own byte is not. The list is preliminary; it comes from raw bytes.
-3. `tools/create-functions.sh` adds a row to `config/symbols.txt` for each candidate that `hemo check` accepts. A rejected one is in data, inside an instruction of other code (`inside-instruction`: a `0xCC` operand byte looks like padding), at a place that the code before it goes on into while nothing calls it (`falls-into`: a `0xCC` that ends an SSE instruction), or its bytes do not decode. The addresses and the reasons are in `build/create-functions-rejected.txt`. A new start can take code from the function around it, so the command also corrects the sizes that change and prints them.
+3. `tools/create-functions.sh` adds a row to `config/symbols.txt` for each candidate in which it finds no mistake. The reasons for a reject:
+   - `inside-function`: an existing function reaches the address by a jump, and nothing calls it. The function would lose that part of its body.
+   - `inside-instruction`: the address is inside an instruction of other code. A `0xCC` operand byte looks like padding.
+   - `falls-into`: the code before the address goes on into it, and nothing calls it. A `0xCC` can end an SSE instruction.
+   - Each other kind of `hemo check`, such as bytes that do not decode, or data.
+
+   The addresses and the reasons are in `build/create-functions-rejected.txt`. A real function can be among them: one that is only reached by a jump from another function, or one behind the byte table of a `switch`. Read the code, then add its row by hand. A new start that is called takes its code from the function around it, so the command also corrects the sizes that change and prints them. Look at a new start that only a new function jumps to: it can be a return that the two share.
 4. Commit `config/symbols.txt`, then make the units again ("Delink and re-link").
 
-To remove a function or to change a start by hand, edit its row and run `hemo check`. It prints each row whose start is wrong or whose size is not that of its body, and ends with 1 when there is one. Today it ends with 1 in any case, because of the two wrong starts of F-0276.
+To remove a function or to change a start by hand, edit its row and run `hemo check`. It prints each row whose start is wrong or whose size is not that of its body, and ends with 1 when there is one. Today it ends with 1 in any case, because of the two wrong starts of F-0276. It accepts a start at the target of a jump inside another function, and a start that code of no function goes on into (F-0277). `tools/create-functions.sh` with a file that lists the address rejects both, so use that for a new start.
 
 ## SDK names
 

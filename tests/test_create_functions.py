@@ -26,12 +26,13 @@ def test_refuses_without_an_address_list(tmp_path):
 
 
 def test_changes_nothing_when_hemo_fails(tmp_path):
-    fake = FakeHemo(tmp_path / "bin", {"check": {"err": "hemo: boom\n", "code": 3}})
+    answers = {"func": {}, "check": {"err": "hemo: boom\n", "code": 3}}
+    fake = FakeHemo(tmp_path / "bin", answers)
     address_list = tmp_path / "list.txt"
     address_list.write_text("00011031\n")
     before = (ROOT / "config/symbols.txt").read_bytes()
     result = run(address_list, fake.path)
     assert result.returncode == 1
     assert "hemo: boom" in result.stderr
-    assert fake.calls()[0][0] == "check"
+    assert [call[0] for call in fake.calls()] == ["func", "check"]
     assert (ROOT / "config/symbols.txt").read_bytes() == before
