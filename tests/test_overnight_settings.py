@@ -1,23 +1,17 @@
 import json
+import os
 import re
+import shutil
 from pathlib import Path
 
 import pytest
 
-from bodecomp.agent_tools import PREFIX, SNAPSHOT, read_only_tools, tool_name
+from bodecomp import hemo
+from bodecomp.agent_tools import PREFIX, read_only_tools
 
 ROOT = Path(__file__).resolve().parent.parent
 OVERNIGHT = ROOT / "config/overnight-settings.json"
 PROJECT = ROOT / ".claude/settings.json"
-# The bridge registers these write tools itself, outside the server's schema
-# (MANAGEMENT_TOOL_NAMES in ghidra-mcp's python/bridge_mcp_ghidra/config.py,
-# without the read-only DISCOVERY tools of bodecomp/agent_tools.py).
-BRIDGE_WRITE = (
-    "connect_instance",
-    "import_file",
-    "load_tool_group",
-    "unload_tool_group",
-)
 # The rules of R5 in docs/research/10-overnight-design.md.
 ALLOW = [
     "Bash(uv run python -m bodecomp.*)",
@@ -30,6 +24,10 @@ DENY = [
     "Bash(tools/rebuild-ghidra.sh*)",
     "Bash(tools/delink.sh*)",
     "Bash(tools/create-functions.sh*)",
+    # The delink and the new functions, without their scripts.
+    "Bash(hemo export*)",
+    "Bash(uv run python -m bodecomp.hemo export*)",
+    "Bash(uv run python -m bodecomp.gaps *create*)",
     "Bash(gh pr merge*)",
     "Bash(git push --force*)",
     "Bash(git push -f*)",
@@ -56,28 +54,25 @@ DENY = [
     "Bash(ln -s -*)",
     "Bash(ln -s * -*)",
 ]
-SCHEMA = {
-    "tools": [
-        {"path": "/get_xrefs_to", "read_only": True},
-        {"path": "/rename_function", "read_only": False},
-        {"path": "/delete_function", "read_only": False},
-    ]
-}
+TOOLS = [
+    {"name": "refs", "annotations": {"readOnlyHint": True}},
+    {"name": "export", "annotations": {"readOnlyHint": False}},
+    {"name": "rename", "annotations": {"readOnlyHint": False}},
+]
 
 
 def load(path: Path) -> dict:
     return json.loads(path.read_text())
 
 
-def write_tools(schema: dict) -> list[str]:
-    tools = {PREFIX + tool_name(tool["path"]) for tool in schema["tools"]}
-    tools |= {PREFIX + name for name in BRIDGE_WRITE}
-    return sorted(tools - set(read_only_tools(schema)))
+def write_tools(tools: list[dict]) -> list[str]:
+    names = {PREFIX + tool["name"] for tool in tools}
+    return sorted(names - set(read_only_tools(tools)))
 
 
-def missing_denials(settings: dict, schema: dict) -> list[str]:
+def missing_denials(settings: dict, tools: list[dict]) -> list[str]:
     deny = set(settings["permissions"]["deny"])
-    return [tool for tool in write_tools(schema) if tool not in deny]
+    return [tool for tool in write_tools(tools) if tool not in deny]
 
 
 def test_the_file_holds_the_rules_of_r5():
@@ -99,18 +94,15 @@ def test_no_allowed_rule_is_denied():
 
 
 def test_a_write_tool_missing_from_the_deny_list_is_found():
-    settings = {"permissions": {"deny": [PREFIX + "rename_function"]}}
-    missing = missing_denials(settings, SCHEMA)
-    assert PREFIX + "delete_function" in missing
-    assert PREFIX + "load_tool_group" in missing
-    assert PREFIX + "get_xrefs_to" not in missing
-    assert PREFIX + "rename_function" not in missing
+    settings = {"permissions": {"deny": [PREFIX + "export"]}}
+    assert missing_denials(settings, TOOLS) == [PREFIX + "rename"]
 
 
-@pytest.mark.skipif(not SNAPSHOT.exists(), reason="no ghidra-mcp schema snapshot")
-def test_every_ghidra_mcp_write_tool_is_denied():
-    schema = json.loads(SNAPSHOT.read_text())
-    assert missing_denials(load(OVERNIGHT), schema) == []
+@pytest.mark.skipif(
+    shutil.which(os.environ.get("HEMO") or "hemo") is None, reason="no hemo"
+)
+def test_every_write_tool_of_hemo_is_denied():
+    assert missing_denials(load(OVERNIGHT), hemo.tools()) == []
 
 
 def test_the_project_settings_have_no_deny_rule_and_no_sandbox():
@@ -123,6 +115,10 @@ FORBIDDEN = [
     "tools/rebuild-ghidra.sh",
     "tools/delink.sh",
     "tools/create-functions.sh",
+    "hemo export build",
+    "uv run python -m bodecomp.hemo export build --only strings.tsv",
+    "uv run python -m bodecomp.gaps create",
+    "uv run python -m bodecomp.gaps --symbols config/symbols.txt create",
     "gh pr merge 120 --merge",
     "uv run python -m bodecomp.sync apply",
     "uv run python -m bodecomp.sync --accept-ghidra-names apply",
@@ -160,8 +156,8 @@ ROUTINE = [
     "uv run python -m bodecomp.ledger --check",
     "uv run python -m bodecomp.names check",
     "uv run python -m bodecomp.names stated",
-    "uv run python -m bodecomp.sync check",
-    "uv run python -m bodecomp.sync freshness",
+    "uv run python -m bodecomp.hemo check",
+    "uv run python -m bodecomp.gaps report",
     "uv run pytest -q",
     "uv run ruff check .",
     f"git worktree add {WT} -b night/1 match/night-2026-11-25",
