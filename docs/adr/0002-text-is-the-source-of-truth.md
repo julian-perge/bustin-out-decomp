@@ -1,6 +1,6 @@
 # ADR-0002: Text files are the source of truth; Ghidra is rebuilt from them
 
-- **Status:** Accepted
+- **Status:** Accepted. The text stays the source of truth, and no Ghidra project is rebuilt from it since [ADR-0026](0026-hemo-in-the-place-of-ghidra.md)
 - **Date:** 2026-10-10
 
 ## Context

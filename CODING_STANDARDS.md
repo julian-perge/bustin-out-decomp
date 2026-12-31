@@ -11,17 +11,17 @@ Code that compiles to the right bytes but that no programmer wrote in 2003 is no
 
 ## S2 Evidence for claims
 
-A match, a cause or a finished task is reported with the command output or the Ghidra reference that proves it.
+A match, a cause or a finished task is reported with the command output, also of hemo, that proves it.
 
-- In this repo: a match is shown by `uv run python -m bodecomp.match` output that lists the function as `matched`, and by `--check`. A claim that the compiler treats one source form differently from another is shown by compiling both forms (F-0077 in [docs/FINDINGS.md](docs/FINDINGS.md)). A fact about the binary comes from ghidra-mcp, not from a raw search of the file ([ADR-0003](docs/adr/0003-ghidra-mcp-first-one-writer.md)). A causal claim says whether it rests on evidence or is a guess. A finished task shows the output of the `Every task` command of [AGENTS.md](AGENTS.md).
-- The reviewer checks: it runs the commands again in the worktree and compares the output. It reads each constant, string and vtable a match depends on from Ghidra.
+- In this repo: a match is shown by `uv run python -m bodecomp.match` output that lists the function as `matched`, and by `--check`. A claim that the compiler treats one source form differently from another is shown by compiling both forms (F-0077 in [docs/FINDINGS.md](docs/FINDINGS.md)). A fact about the binary comes from hemo, not from a raw search of the file ([ADR-0003](docs/adr/0003-ghidra-mcp-first-one-writer.md), [ADR-0026](docs/adr/0026-hemo-in-the-place-of-ghidra.md)). A causal claim says whether it rests on evidence or is a guess. A finished task shows the output of the `Every task` command of [AGENTS.md](AGENTS.md).
+- The reviewer checks: it runs the commands again in the worktree and compares the output. It reads each constant, string and vtable a match depends on with hemo.
 
 ## S3 Evidence for names
 
 A function, class or field name comes from a string, a symbol or the GameCube donor, not from a guess.
 
 - In this repo: each name in `config/symbols.txt` has a tier and evidence ([ADR-0002](docs/adr/0002-text-is-the-source-of-truth.md)). A `string` name cites the addresses of the strings its function references ([ADR-0008](docs/adr/0008-string-tier-names.md)). A `gc` name needs two independent kinds of evidence ([ADR-0001](docs/adr/0001-byte-matching-with-a-gamecube-donor.md)). A `matched` name cites its source file ([ADR-0011](docs/adr/0011-matched-tier-names.md)). A name that rests only on structure, such as a vtable slot or a call pattern, stays `auto` ([ADR-0009](docs/adr/0009-names-come-from-matching-after-m2b.md)).
-- The reviewer checks: the tier and the evidence of each new name, through ghidra-mcp.
+- The reviewer checks: the tier and the evidence of each new name, through hemo.
 
 ## S4 Stay in the task
 

@@ -12,7 +12,7 @@ Closes #
 
 ## S2 Evidence for claims
 
-<!-- For each match, cause or result this pull request claims: the command output or the Ghidra reference that proves it. -->
+<!-- For each match, cause or result this pull request claims: the command output, also of hemo, that proves it. -->
 
 ## S3 Evidence for names
 
@@ -38,7 +38,7 @@ When two pull requests use the same F-number, the pull request that merges secon
 ## F-NNNN <title>
 - Status: open | confirmed | rejected
 - Addresses: 0x%08X, ...
-- Checked: ghidra-mcp (<date>) | test <name>
+- Checked: hemo (<date>) | test <name>
 - Evidence: <what you saw, with addresses>
 - Next: <for open findings> | Revisit when: <for settled ones>
 -->

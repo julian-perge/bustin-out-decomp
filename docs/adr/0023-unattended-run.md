@@ -1,6 +1,6 @@
 # ADR-0023: An unattended run
 
-- **Status:** Accepted (user decisions D1 and D2, 2026-11-24, issue #100)
+- **Status:** Accepted (user decisions D1 and D2, 2026-11-24, issue #100). The checks of Ghidra are amended by [ADR-0026](0026-hemo-in-the-place-of-ghidra.md)
 - **Date:** 2026-11-24
 - **Amends:** [ADR-0019](0019-issues-are-the-only-task-queue.md) (the queue of a run), [ADR-0021](0021-generated-session-state-and-ghidra-freshness.md) (one more hook line)
 

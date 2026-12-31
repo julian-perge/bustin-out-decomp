@@ -1,6 +1,6 @@
 # ADR-0022: The functions hash of the sync stamp covers only the function starts
 
-- **Status:** Accepted (user decision, 2026-11-17, issue #75)
+- **Status:** Superseded by [ADR-0026](0026-hemo-in-the-place-of-ghidra.md), which removes the stamp. Accepted before (user decision, 2026-11-17, issue #75)
 - **Date:** 2026-11-17
 - **Amends:** [ADR-0021](0021-generated-session-state-and-ghidra-freshness.md) points 8 and 9
 

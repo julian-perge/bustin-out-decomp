@@ -60,7 +60,7 @@ Purpose: name the SDK code in the XBE from byte matches against the libraries th
 
 - Files: `bodecomp/arlib.py`, `bodecomp/libmatch.py`, `bodecomp/libscan.py`
 - Input: `orig/default.xbe`, `tools/xdk/xbox/lib/` and `config/symbols.txt`.
-- Output: `sdk` names in `config/symbols.txt`, pushed to Ghidra with `sync apply`.
+- Output: `sdk` names in `config/symbols.txt`.
 - Commands: `uv run python -m bodecomp.libmatch`.
 - How: `arlib.py` reads the members of a `.lib` archive. `libmatch.py` compares each function with the library functions, and skips the bytes at relocation sites. `libscan.py` finds the files that contain a byte string; only its test uses it.
 - Tests: `tests/test_arlib.py`, `tests/test_libmatch.py`, `tests/test_libscan.py`.
