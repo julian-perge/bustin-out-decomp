@@ -2,24 +2,14 @@ import json
 import os
 import re
 import shutil
-import socket
 import subprocess
 import sys
-import threading
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
 
-from bodecomp import sync
-from bodecomp.symbols import Entry, write_symbols
-
 SCRIPT = Path(__file__).resolve().parent.parent / "tools/session-start.sh"
-pytestmark = pytest.mark.skipif(
-    sys.platform == "win32", reason="needs a PATH of symlinked Unix tools"
-)
 FINDINGS = (
     "# Findings\n\n## F-0001 Done thing\n- Status: confirmed\n\n"
     "## F-0002 Open thing\n- Status: open\n"
@@ -27,9 +17,17 @@ FINDINGS = (
 
 # The hook may use only these tools. A test that needs one missing leaves it out.
 HOOK_TOOLS = [
-    "bash", "cat", "curl", "cut", "dirname", "find", "git", "grep", "head", "mkdir",
-    "pgrep", "sed", "sort", "timeout", "tr", "uv", "wc",
+    "bash", "cat", "cut", "dirname", "find", "git", "head", "mkdir", "sed", "tail",
+    "timeout", "tr", "uv", "wc",
 ]  # fmt: skip
+
+FAKE_HEMO = """#!/bin/bash
+# Answers `hemo info`, or fails with the text that the test put in hemo-fails.
+[ "$*" = info ] || exit 2
+if [ -e "$FAKE_DIR/hemo-fails" ]; then cat "$FAKE_DIR/hemo-fails" >&2; exit 2; fi
+echo "game       orig/default.xbe"
+echo "hemo       ${FAKE_VERSION:-0.1.0}"
+"""
 
 FAKE_GH = """#!/bin/bash
 # Prints the file that the test put in $FAKE_DIR for the query that the hook asks.
@@ -71,15 +69,8 @@ def project(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def closed_url() -> str:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    return f"http://127.0.0.1:{port}"
-
-
 class Sources:
-    """A PATH that holds the real hook tools and fakes of gh and pgrep."""
+    """A PATH that holds the real hook tools and fakes of gh, hemo and pgrep."""
 
     def __init__(self, tmp_path: Path):
         self.fake_dir = tmp_path / "fake"
@@ -89,14 +80,19 @@ class Sources:
         for tool in HOOK_TOOLS:
             real = shutil.which(tool)
             assert real, f"{tool} is not installed"
-            (self.bin / tool).symlink_to(real)
-        (self.bin / "pgrep").unlink()
+            if sys.platform == "win32":
+                # A Windows program looks for its DLLs beside itself, so a link
+                # in another folder does not start.
+                self.install(tool, f'#!/bin/bash\nexec "{Path(real).as_posix()}" "$@"')
+            else:
+                (self.bin / tool).symlink_to(real)
         self.install("pgrep", FAKE_PGREP)
         self.install("gh", FAKE_GH)
+        self.install("hemo", FAKE_HEMO)
 
     def install(self, name: str, text: str) -> None:
         path = self.bin / name
-        path.write_text(text)
+        path.write_text(text, newline="\n")
         path.chmod(0o755)
 
     def remove(self, name: str) -> None:
@@ -105,22 +101,23 @@ class Sources:
     def put(self, name: str, text: str) -> None:
         (self.fake_dir / name).write_text(text)
 
-    def env(self, root: Path, url: str, **extra: str) -> dict[str, str]:
+    def env(self, root: Path, **extra: str) -> dict[str, str]:
+        # Python and uv need the last three on Windows.
+        kept = ("HOME", "SYSTEMROOT", "LOCALAPPDATA", "APPDATA")
         return {
+            **{name: os.environ[name] for name in kept if name in os.environ},
             "PATH": str(self.bin),
-            "HOME": os.environ["HOME"],
-            "FAKE_DIR": str(self.fake_dir),
-            "CLAUDE_PROJECT_DIR": str(root),
-            "GHIDRA_MCP_URL": url,
-            "BODECOMP_HOOK_CACHE": str(self.fake_dir.parent / "cache"),
+            "FAKE_DIR": self.fake_dir.as_posix(),
+            "CLAUDE_PROJECT_DIR": root.as_posix(),
+            "BODECOMP_HOOK_CACHE": (self.fake_dir.parent / "cache").as_posix(),
             **extra,
         }
 
 
-def run(root: Path, url: str, sources: Sources, **extra: str):
+def run(root: Path, sources: Sources, **extra: str):
     return subprocess.run(
-        [str(SCRIPT)],
-        env=sources.env(root, url, **extra),
+        [shutil.which("bash"), SCRIPT.as_posix()],
+        env=sources.env(root, **extra),
         capture_output=True,
         text=True,
         timeout=120,
@@ -138,17 +135,12 @@ def full_sources(tmp_path: Path) -> Sources:
 
 def test_prints_every_source(tmp_path):
     sources = full_sources(tmp_path)
-    result = run(
-        project(_repo(tmp_path)),
-        closed_url(),
-        sources,
-        FAKE_RUNNING="GhidraMCPHeadlessServer",
-    )
+    result = run(project(_repo(tmp_path)), sources, FAKE_RUNNING="tools/delink.sh")
     assert result.returncode == 0
     out = result.stdout
     assert "branch: main, uncommitted: 0" in out
-    assert "ghidra-mcp: down" in out
-    assert "running: ghidra-mcp server (pid 4242)" in out
+    assert "hemo: ready, version 0.1.0" in out
+    assert "running: delink (pid 4242)" in out
     assert "ghidra writer: #61 T4: point the agents (julian-perge)" in out
     assert "warning" not in out.lower()
     assert "open pull requests:" in out
@@ -169,7 +161,7 @@ def _repo(tmp_path: Path) -> Path:
 
 def test_no_process_and_no_writer_say_none(tmp_path):
     sources = Sources(tmp_path)
-    result = run(project(_repo(tmp_path)), closed_url(), sources)
+    result = run(project(_repo(tmp_path)), sources)
     assert result.returncode == 0
     assert "running: none" in result.stdout
     assert "ghidra writer: none" in result.stdout
@@ -180,7 +172,7 @@ def test_no_process_and_no_writer_say_none(tmp_path):
 def test_gh_missing_prints_one_line_per_source_and_goes_on(tmp_path):
     sources = full_sources(tmp_path)
     sources.remove("gh")
-    result = run(project(_repo(tmp_path)), closed_url(), sources)
+    result = run(project(_repo(tmp_path)), sources)
     assert result.returncode == 0
     out = result.stdout
     for source in (
@@ -198,7 +190,7 @@ def test_gh_missing_prints_one_line_per_source_and_goes_on(tmp_path):
 def test_gh_failing_prints_one_line_per_source(tmp_path):
     sources = full_sources(tmp_path)
     sources.put("gh-fails", "")
-    result = run(project(_repo(tmp_path)), closed_url(), sources)
+    result = run(project(_repo(tmp_path)), sources)
     assert result.returncode == 0
     assert "ghidra writer: unavailable (gh failed)" in result.stdout
     assert "last merged pull request: unavailable (gh failed)" in result.stdout
@@ -211,7 +203,7 @@ def test_two_assigned_ghidra_writer_tasks_print_a_warning(tmp_path):
         "writers",
         "#61 T4: point the agents (julian-perge)\n#62 T5: find Ghidra (someone)\n",
     )
-    result = run(project(_repo(tmp_path)), closed_url(), sources)
+    result = run(project(_repo(tmp_path)), sources)
     assert result.returncode == 0
     out = result.stdout
     assert "WARNING: 2 open ghidra-writer tasks are assigned" in out
@@ -230,147 +222,52 @@ def test_long_lists_are_capped_to_forty_lines(tmp_path):
     (root / "docs/FINDINGS.md").write_text(
         "".join(f"## F-{i:04d} T{i}\n- Status: open\n\n" for i in range(1, 60))
     )
-    result = run(root, closed_url(), sources)
+    result = run(root, sources)
     assert result.returncode == 0
     assert "... and 47 more" in result.stdout
     assert len(result.stdout.splitlines()) <= 40
 
 
-def test_reports_the_server_when_it_answers(tmp_path):
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(b"ok")
-
-        def log_message(self, *args):
-            pass
-
-    server = HTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        url = f"http://127.0.0.1:{server.server_port}"
-        sources = Sources(tmp_path)
-        out = run(project(_repo(tmp_path)), url, sources).stdout
-        assert f"ghidra-mcp: up at {url}" in out
-    finally:
-        server.shutdown()
-
-
-SYMBOLS = [
-    Entry(0x10000, "data", 0, "XBE_FILE_HEADER_00010000", "sdk", "xbe-loader"),
-    Entry(0x11000, "function", 20, "CreateThread", "sdk", "xbe-loader"),
-    Entry(0x12000, "data", 4, "g_count", "string", "read by function 0x11000"),
-]
-REBUILD = "run tools/rebuild-ghidra.sh, then sync apply and sync check"
-
-
-def stamped_project(tmp_path: Path, monkeypatch) -> Path:
-    """A project whose stamp was written by `sync check` with no difference."""
-    root = project(_repo(tmp_path))
-    (root / "config").mkdir()
-    (root / "ghidra").mkdir()
-    write_symbols(root / "config/symbols.txt", SYMBOLS)
-    monkeypatch.setattr(sync, "SYMBOLS", root / "config/symbols.txt")
-    monkeypatch.setattr(sync, "STAMP", root / "ghidra/.sync-stamp")
-    monkeypatch.setattr(sync, "_ghidra_entries", lambda: (SYMBOLS, SYMBOLS))
-    with pytest.raises(SystemExit) as stop:
-        sync.main(["check"])
-    assert stop.value.code == 0
-    assert (root / "ghidra/.sync-stamp").exists()
-    return root
-
-
-def freshness_line(root: Path, tmp_path: Path) -> str:
-    result = run(root, closed_url(), Sources(tmp_path))
+def hemo_line(tmp_path: Path, sources: Sources, **extra: str) -> str:
+    result = run(project(_repo(tmp_path)), sources, **extra)
     assert result.returncode == 0
+    assert "last merged pull request: none" in result.stdout
     assert len(result.stdout.splitlines()) <= 40
-    lines = [x for x in result.stdout.splitlines() if x.startswith("ghidra project:")]
+    lines = [x for x in result.stdout.splitlines() if x.startswith("hemo:")]
     assert len(lines) == 1, result.stdout
     return lines[0]
 
 
-def test_a_stamp_from_sync_check_is_level(tmp_path, monkeypatch):
-    root = stamped_project(tmp_path, monkeypatch)
-    line = freshness_line(root, tmp_path)
-    assert line == "ghidra project: level with config/symbols.txt"
+def test_the_variable_hemo_names_the_program(tmp_path):
+    sources = Sources(tmp_path)
+    sources.install("other-hemo", FAKE_HEMO)
+    sources.remove("hemo")
+    named = (sources.bin / "other-hemo").as_posix()
+    line = hemo_line(tmp_path, sources, HEMO=named, FAKE_VERSION="0.2.0")
+    assert line == "hemo: ready, version 0.2.0"
 
 
-def test_no_stamp_asks_for_a_rebuild(tmp_path, monkeypatch):
-    root = stamped_project(tmp_path, monkeypatch)
-    (root / "ghidra/.sync-stamp").unlink()
-    line = freshness_line(root, tmp_path)
-    assert line == f"ghidra project: no sync stamp, {REBUILD}"
+def test_a_missing_hemo_gives_one_line_and_the_hook_goes_on(tmp_path):
+    sources = Sources(tmp_path)
+    sources.remove("hemo")
+    line = hemo_line(tmp_path, sources)
+    assert line.startswith("hemo: not ready (")
+    assert "No such file" in line or "not found" in line
 
 
-@pytest.mark.parametrize("text", ["garbage\n", "", "two words\n", "symbols abc\n"])
-def test_an_unparsable_stamp_counts_as_no_stamp(tmp_path, monkeypatch, text):
-    root = stamped_project(tmp_path, monkeypatch)
-    (root / "ghidra/.sync-stamp").write_text(text)
-    line = freshness_line(root, tmp_path)
-    assert line == f"ghidra project: no sync stamp, {REBUILD}"
+def test_the_last_line_of_hemo_says_why_it_is_not_ready(tmp_path):
+    sources = Sources(tmp_path)
+    sources.put("hemo-fails", "a warning\nhemo: no names file config/symbols.txt\n")
+    line = hemo_line(tmp_path, sources)
+    assert line == "hemo: not ready (hemo: no names file config/symbols.txt)"
 
 
-def test_an_added_function_asks_for_a_rebuild(tmp_path, monkeypatch):
-    root = stamped_project(tmp_path, monkeypatch)
-    write_symbols(
-        root / "config/symbols.txt",
-        [*SYMBOLS, Entry(0x11100, "function", 8, "FUN_00011100", "auto", "")],
-    )
-    line = freshness_line(root, tmp_path)
-    assert line == f"ghidra project: function starts changed, {REBUILD}"
-
-
-def test_a_removed_function_asks_for_a_rebuild(tmp_path, monkeypatch):
-    root = stamped_project(tmp_path, monkeypatch)
-    write_symbols(root / "config/symbols.txt", [SYMBOLS[0], SYMBOLS[2]])
-    line = freshness_line(root, tmp_path)
-    assert line == f"ghidra project: function starts changed, {REBUILD}"
-
-
-def test_a_renamed_function_asks_for_sync_apply(tmp_path, monkeypatch):
-    root = stamped_project(tmp_path, monkeypatch)
-    write_symbols(
-        root / "config/symbols.txt",
-        [SYMBOLS[0], replace(SYMBOLS[1], name="OtherName"), SYMBOLS[2]],
-    )
-    line = freshness_line(root, tmp_path)
-    assert line == ("ghidra project: names changed, run sync apply and sync check")
-
-
-def test_a_function_size_change_asks_for_sync_apply(tmp_path, monkeypatch):
-    root = stamped_project(tmp_path, monkeypatch)
-    write_symbols(
-        root / "config/symbols.txt",
-        [SYMBOLS[0], replace(SYMBOLS[1], size=24), SYMBOLS[2]],
-    )
-    line = freshness_line(root, tmp_path)
-    assert line == ("ghidra project: names changed, run sync apply and sync check")
-
-
-def test_other_changed_lines_ask_for_sync_apply(tmp_path, monkeypatch):
-    root = stamped_project(tmp_path, monkeypatch)
-    write_symbols(
-        root / "config/symbols.txt",
-        [*SYMBOLS[:2], replace(SYMBOLS[2], name="g_other")],
-    )
-    line = freshness_line(root, tmp_path)
-    assert line == ("ghidra project: names changed, run sync apply and sync check")
-
-
-def test_no_symbols_file_says_so(tmp_path):
-    root = project(_repo(tmp_path))
-    line = freshness_line(root, tmp_path)
-    assert line == "ghidra project: config/symbols.txt is missing"
-
-
-def test_uv_missing_prints_one_freshness_line_and_goes_on(tmp_path, monkeypatch):
-    root = stamped_project(tmp_path, monkeypatch)
+def test_uv_missing_prints_one_line_for_the_findings_and_goes_on(tmp_path):
     sources = Sources(tmp_path)
     sources.remove("uv")
-    result = run(root, closed_url(), sources)
+    result = run(project(_repo(tmp_path)), sources)
     assert result.returncode == 0
-    assert "ghidra project: unavailable (sync freshness failed)" in result.stdout
+    assert "(could not read docs/FINDINGS.md)" in result.stdout
     assert "last merged pull request: none" in result.stdout
     assert len(result.stdout.splitlines()) <= 40
 
@@ -378,11 +275,11 @@ def test_uv_missing_prints_one_freshness_line_and_goes_on(tmp_path, monkeypatch)
 def test_a_second_run_within_a_minute_does_not_call_gh_again(tmp_path):
     sources = full_sources(tmp_path)
     root = project(_repo(tmp_path))
-    first = run(root, closed_url(), sources)
+    first = run(root, sources)
     calls = (sources.fake_dir / "gh-calls").read_text().splitlines()
     assert len(calls) == 4
     sources.put("merged", "#99 something newer\n")
-    second = run(root, closed_url(), sources)
+    second = run(root, sources)
     assert (sources.fake_dir / "gh-calls").read_text().splitlines() == calls
     assert second.stdout == first.stdout
 
@@ -431,7 +328,7 @@ def test_an_overnight_run_line_only_for_a_live_run(tmp_path, case):
         write_run(root, '{"start": "not a time", "branch": ')
     elif case == "empty":
         write_run(root, "")
-    result = run(root, closed_url(), Sources(tmp_path))
+    result = run(root, Sources(tmp_path))
     assert result.returncode == 0
     lines = [x for x in result.stdout.splitlines() if x.startswith("overnight run")]
     if case == "live":
@@ -457,9 +354,9 @@ def test_the_overnight_line_runs_under_the_time_limit(tmp_path):
     sources = Sources(tmp_path)
     sources.remove("timeout")
     sources.install("timeout", FAKE_TIMEOUT)
-    result = run(root, closed_url(), sources)
+    result = run(root, sources)
     assert result.returncode == 0
     assert any(RUN_LINE.match(x) for x in result.stdout.splitlines()), result.stdout
     calls = (sources.fake_dir / "timeout-calls").read_text().splitlines()
-    hook_call = f"4 uv run --quiet python -m bodecomp.overnight --root {root} hook-line"
-    assert hook_call in calls
+    module = "uv run --quiet python -m bodecomp.overnight"
+    assert f"4 {module} --root {root.as_posix()} hook-line" in calls

@@ -7,15 +7,14 @@ import os
 import re
 import subprocess
 import sys
-import urllib.request
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from bodecomp import hemo
 from bodecomp.match import FUNCTIONS, read_functions
 from bodecomp.setup_inputs import EXPECTED_XBE_SHA256
-from bodecomp.sync import STAMP, SYMBOLS, freshness
 
 STATE = Path("build/overnight")
 RUN = STATE / "run.json"
@@ -28,7 +27,6 @@ INPUTS = (
     Path("tools/wibo"),
     Path("tools/xdk"),
 )
-URL = os.environ.get("GHIDRA_MCP_URL", "http://127.0.0.1:8089")
 # The second night run (#97) took about 9.6 minutes per batch and at most about
 # 16, so 30 minutes with no commit and no journal line means a stall. The
 # rehearsal of 2026-11-25 confirmed this value: its longest gap was 14 minutes.
@@ -51,7 +49,7 @@ LOG_HEADER = (
     "parked",
     "idle_min",
     "worktrees",
-    "server",
+    "hemo",
 )
 # git and gh calls get this many seconds. The gate commands get no limit.
 CALL_TIMEOUT = 60
@@ -92,20 +90,12 @@ def shell(root: Path) -> Runner:
     return run
 
 
-def answers(url: str = URL, timeout: float = 2) -> bool:
-    try:
-        with urllib.request.urlopen(f"{url}/check_connection", timeout=timeout):
-            return True
-    except (OSError, ValueError):
-        return False
-
-
 @dataclass
 class Machine:
     root: Path
     run: Runner
     now: Callable[[], datetime]
-    server_up: Callable[[], bool]
+    hemo_problem: Callable[[], str | None]
 
 
 def parse_duration(text: str) -> int:
@@ -243,7 +233,7 @@ def status(m: Machine, run: dict) -> list[str]:
     times = [start, last_commit(m, run["branch"]), journal_time(m)]
     idle = minutes_between(max(t for t in times if t is not None), now)
     worktrees = other_worktrees(m)
-    up = m.server_up()
+    broken = m.hemo_problem()
     lines = [
         f"elapsed: {duration(elapsed)} of {duration(limit)}",
         f"remaining: {duration(remaining)}",
@@ -252,7 +242,7 @@ def status(m: Machine, run: dict) -> list[str]:
         f"since start: {matched} matched, {parked} parked",
         f"minutes since last commit or journal line: {idle}",
         f"worktrees: {', '.join(worktrees) if worktrees else 'none'}",
-        f"ghidra-mcp: {'up' if up else 'down'}",
+        "hemo: ok" if broken is None else f"hemo: fail ({broken})",
     ]
     if not live:
         lines.append(f"run: ended {run['ended']}, gate: {run.get('gate', 'not run')}")
@@ -270,7 +260,7 @@ def status(m: Machine, run: dict) -> list[str]:
         parked,
         idle,
         len(worktrees),
-        "up" if up else "down",
+        "ok" if broken is None else "fail",
     )
     log = m.root / LOG
     log.parent.mkdir(parents=True, exist_ok=True)
@@ -409,13 +399,8 @@ def check_inputs(m: Machine) -> str | None:
     return f"missing {', '.join(missing)}" if missing else None
 
 
-def check_ghidra_project(m: Machine) -> str | None:
-    line = freshness(m.root / SYMBOLS, m.root / STAMP)
-    return None if line.startswith("ghidra project: level") else line
-
-
-def check_server(m: Machine) -> str | None:
-    return None if m.server_up() else f"no answer from {URL}/check_connection"
+def check_hemo(m: Machine) -> str | None:
+    return m.hemo_problem()
 
 
 def check_gh_auth(m: Machine) -> str | None:
@@ -461,8 +446,7 @@ CHECKS = (
     ("main is origin/main", check_origin_main),
     ("xbe hash", check_xbe),
     ("ignored inputs", check_inputs),
-    ("ghidra project", check_ghidra_project),
-    ("ghidra-mcp", check_server),
+    ("hemo", check_hemo),
     ("gh auth", check_gh_auth),
     ("ghidra writer", check_ghidra_writer),
     ("gate", check_gate),
@@ -559,7 +543,7 @@ def main(argv: list[str] | None = None, machine: Machine | None = None) -> int:
         root=args.root,
         run=shell(args.root),
         now=lambda: datetime.now().astimezone(),
-        server_up=answers,
+        hemo_problem=lambda: hemo.problem(args.root),
     )
     if args.command == "preflight":
         return preflight(m)
