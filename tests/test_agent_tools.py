@@ -1,116 +1,96 @@
 import json
-import socket
-import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 import pytest
 
-from bodecomp.agent_tools import (
-    fetch_schema,
-    load_schema,
-    read_only_tools,
-    replace_block,
-    tool_name,
-    update_settings,
-)
+from bodecomp import agent_tools, hemo
+from bodecomp.agent_tools import main, read_only_tools, replace_block, update_settings
 
-SCHEMA = {
-    "count": 5,
-    "tools": [
-        {"path": "/get_xrefs_to", "read_only": True, "destructive": False},
-        {"path": "/rename_function", "read_only": False, "destructive": False},
-        {"path": "/debugger/status", "read_only": True, "destructive": False},
-        {"path": "/delete_function", "read_only": False, "destructive": True},
-        {"path": "/unclassified_tool"},
-    ],
-}
-
-
-def test_tool_name_follows_the_bridge_rule():
-    assert tool_name("/debugger/status") == "debugger_status"
-    assert tool_name("/Get_Xrefs_To") == "get_xrefs_to"
-    assert tool_name("/mcp/health") == "mcp_health"
+ROOT = Path(__file__).resolve().parent.parent
+TOOLS = [
+    {"name": "refs", "annotations": {"readOnlyHint": True}},
+    {"name": "dec", "annotations": {"readOnlyHint": True}},
+    {"name": "export", "annotations": {"readOnlyHint": False}},
+    {"name": "unclassified"},
+]
 
 
 def test_only_read_only_tools_are_listed():
-    tools = read_only_tools(SCHEMA)
-    assert "mcp__ghidra-mcp__get_xrefs_to" in tools
-    assert "mcp__ghidra-mcp__debugger_status" in tools
-    assert not any(
-        word in tool
-        for tool in tools
-        for word in ("rename_function", "delete_function", "unclassified")
-    )
-    assert "mcp__ghidra-mcp__search_tools" in tools
-    assert "mcp__ghidra-mcp__load_tool_group" not in tools
-    assert "mcp__ghidra-mcp__connect_instance" not in tools
-    assert tools == sorted(set(tools))
+    assert read_only_tools(TOOLS) == ["mcp__hemo__dec", "mcp__hemo__refs"]
 
 
 AGENT = (
-    "---\nname: matcher\ntools:\n  - Read\n  # ghidra-read:start\n"
-    "  - old\n  # ghidra-read:end\n---\nBody\n"
+    "---\nname: matcher\ntools:\n  - Read\n  # hemo-read:start\n"
+    "  - old\n  # hemo-read:end\n---\nBody\n"
 )
 
 
 def test_replace_block_rewrites_only_between_markers():
     out = replace_block(AGENT, ["a", "b"])
     assert out == (
-        "---\nname: matcher\ntools:\n  - Read\n  # ghidra-read:start\n"
-        "  - a\n  - b\n  # ghidra-read:end\n---\nBody\n"
+        "---\nname: matcher\ntools:\n  - Read\n  # hemo-read:start\n"
+        "  - a\n  - b\n  # hemo-read:end\n---\nBody\n"
     )
     assert replace_block(out, ["a", "b"]) == out
 
 
 def test_missing_markers_are_an_error():
-    with pytest.raises(ValueError, match="ghidra-read:start"):
+    with pytest.raises(ValueError, match="hemo-read:start"):
         replace_block("tools:\n  - Read\n", ["a"])
 
 
 def test_update_settings_keeps_other_entries():
     settings = {
         "hooks": {"SessionStart": []},
-        "permissions": {
-            "allow": ["Bash(tools/session-start.sh)", "mcp__ghidra-mcp__old"]
-        },
+        "permissions": {"allow": ["Bash(tools/session-start.sh)", "mcp__hemo__old"]},
     }
-    out = update_settings(settings, ["mcp__ghidra-mcp__a"])
+    out = update_settings(settings, ["mcp__hemo__a"])
     assert out == {
         "hooks": {"SessionStart": []},
-        "permissions": {
-            "allow": ["Bash(tools/session-start.sh)", "mcp__ghidra-mcp__a"]
-        },
+        "permissions": {"allow": ["Bash(tools/session-start.sh)", "mcp__hemo__a"]},
     }
-    assert settings["permissions"]["allow"][1] == "mcp__ghidra-mcp__old"
-    assert update_settings(out, ["mcp__ghidra-mcp__a"]) == out
+    assert settings["permissions"]["allow"][1] == "mcp__hemo__old"
+    assert update_settings(out, ["mcp__hemo__a"]) == out
 
 
-def test_fetch_schema_reads_the_live_server():
-    body = json.dumps(SCHEMA).encode()
-
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):
-            self.send_response(200 if self.path == "/mcp/schema" else 404)
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, *args):
-            pass
-
-    server = HTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        assert fetch_schema(f"http://127.0.0.1:{server.server_port}") == SCHEMA
-    finally:
-        server.shutdown()
+@pytest.fixture
+def files(tmp_path, monkeypatch):
+    agent, settings = tmp_path / "matcher.md", tmp_path / "settings.json"
+    agent.write_text(AGENT)
+    settings.write_text(json.dumps({"permissions": {"allow": ["mcp__hemo__old"]}}))
+    monkeypatch.setattr(agent_tools, "AGENTS", (agent,))
+    monkeypatch.setattr(agent_tools, "SETTINGS", settings)
+    return agent, settings
 
 
-def test_load_schema_falls_back_to_the_snapshot(tmp_path):
-    snapshot = tmp_path / "mcp_schema.snap"
-    snapshot.write_text(json.dumps(SCHEMA))
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    schema, source = load_schema(f"http://127.0.0.1:{port}", snapshot)
-    assert schema == SCHEMA
-    assert source == str(snapshot)
+def test_main_writes_the_tools_of_the_installed_hemo(files, monkeypatch):
+    agent, settings = files
+    monkeypatch.setattr(hemo, "tools", lambda: TOOLS)
+    assert main([]) == 0
+    assert "  - mcp__hemo__dec\n  - mcp__hemo__refs\n  # hemo-read:end" in (
+        agent.read_text()
+    )
+    allow = json.loads(settings.read_text())["permissions"]["allow"]
+    assert allow == ["mcp__hemo__dec", "mcp__hemo__refs"]
+
+
+def test_main_changes_nothing_without_hemo(files, monkeypatch, capsys):
+    before = [path.read_bytes() for path in files]
+    monkeypatch.setenv("HEMO", "/no/such/hemo")
+    assert main([]) == 1
+    assert "hemo not found" in capsys.readouterr().err
+    assert [path.read_bytes() for path in files] == before
+
+
+def test_matcher_reviewer_and_settings_hold_the_same_tools():
+    settings = json.loads((ROOT / ".claude/settings.json").read_text())
+    allowed = [
+        rule
+        for rule in settings["permissions"]["allow"]
+        if rule.startswith(agent_tools.PREFIX)
+    ]
+    assert "mcp__hemo__dec" in allowed
+    assert "mcp__hemo__export" not in allowed
+    for agent in agent_tools.AGENTS:
+        text = (ROOT / agent).read_text(encoding="utf-8")
+        assert replace_block(text, allowed) == text, agent

@@ -1,6 +1,6 @@
 # ADR-0014: The repo moves to the agent-skills workflow, and the superpowers documents are retired
 
-- **Status:** Accepted (user decision)
+- **Status:** Accepted (user decision). The permissions approved in advance are amended by [ADR-0026](0026-hemo-in-the-place-of-ghidra.md)
 - **Date:** 2026-11-14
 
 ## Context

@@ -18,29 +18,41 @@ Purpose: put the game's executable and the compiler where the other tools expect
 - Tests: `tests/test_setup_inputs.py`, `tests/test_xdvdfs.py` (with the synthetic image of `tests/isobuild.py`), `tests/test_xbe.py` (with `tests/xbebuild.py`), `tests/test_machine_paths.py`.
 - Decisions and findings: ADR-0004 (the toolchain).
 
+## hemo and the names file
+
+Purpose: answer questions about the original code, and hold every name.
+
+- Files: `bodecomp/hemo.py`, `bodecomp/symbols.py`
+- Input: `orig/default.xbe`, `config/symbols.txt` (address, kind, size, name, tier and evidence for every name) and the library tables in `config/hemo/`. `config/hemo.json` names all three.
+- Output: the answers of `hemo`. It has no project and no server, and only `hemo export` writes files.
+- Commands: `hemo --help` lists them. `uv run python -m bodecomp.hemo ARGS` runs the same program, and takes it from the variable `HEMO` when that is set.
+- How: `hemo.py` finds the program, runs it and reads its JSON for `gaps.py`, `agent_tools.py`, `overnight.py` and the scripts in `tools/`. `symbols.py` reads and writes `config/symbols.txt`; most other subsystems use it.
+- Tests: `tests/test_hemo.py`, `tests/test_symbols.py`. `tests/hemofake.py` stands in for the program in the tests.
+- Decisions and findings: ADR-0002 (text is the source of truth), ADR-0026 (hemo in the place of Ghidra).
+
 ## Ghidra rebuild and name sync
 
-Purpose: keep the Ghidra project a copy of the text files in git, so that it can be thrown away and rebuilt.
+Purpose: keep the Ghidra project a copy of the text files in git, so that it can be thrown away and rebuilt. No other subsystem needs it since ADR-0026.
 
-- Files: `bodecomp/symbols.py`, `bodecomp/sync.py`, `bodecomp/ghidra_api.py`, `tools/rebuild-ghidra.sh`, `tools/ghidra-mcp-headless.sh`, `tools/env.sh`
-- Input: `orig/default.xbe` and `config/symbols.txt` (address, kind, size, name, tier and evidence for every name).
+- Files: `bodecomp/sync.py`, `bodecomp/ghidra_api.py`, `tools/rebuild-ghidra.sh`, `tools/ghidra-mcp-headless.sh`, `tools/env.sh`, `tools/ghidra_scripts/CreateFunctions.java`, `tools/ghidra_scripts/ExportTextObject.java`, `tools/ghidra_scripts/ExportDelinkTables.java`, `tools/ghidra_scripts/ExportStringRefs.java`, `tools/ghidra_scripts/ExportUnits.java`
+- Input: `orig/default.xbe` and `config/symbols.txt`.
 - Output: the Ghidra project in `ghidra/` (not in git), `config/symbols.txt` after an export, and `ghidra/.sync-stamp` after a `sync check` with 0 differences.
 - Commands: `tools/ghidra-mcp-headless.sh` starts the ghidra-mcp server on port 8089. `uv run python -m bodecomp.sync export|apply|check` copies names from Ghidra to the file, from the file to Ghidra, or compares both ways. `uv run python -m bodecomp.sync freshness` reads only files and prints one line that compares `ghidra/.sync-stamp` with `config/symbols.txt`. `tools/rebuild-ghidra.sh` imports the XBE again with the server stopped, then creates every function start that `config/symbols.txt` lists.
-- How: `tools/env.sh` sets `GHIDRA_HOME` for every script that runs Ghidra (`tools/delink.sh`, `tools/create-functions.sh` and `tools/export-strings.sh` too). `symbols.py` reads and writes `config/symbols.txt`; most other subsystems use it. `ghidra_api.py` sends HTTP requests to the server for `sync.py`.
-- Tests: `tests/test_symbols.py`, `tests/test_sync.py`, `tests/test_env_sh.py`.
+- How: `tools/env.sh` sets `GHIDRA_HOME` for the scripts that run Ghidra. `ghidra_api.py` sends HTTP requests to the server for `sync.py`.
+- Tests: `tests/test_sync.py`, `tests/test_env_sh.py`.
 - Decisions and findings: ADR-0002 (text is the source of truth), ADR-0003 (ghidra-mcp first, one writer), F-0010, F-0020.
 
 ## Delink and re-link
 
 Purpose: cut the original `.text` into one relocatable object per unit, and prove that the cut is exact.
 
-- Files: `bodecomp/split.py`, `bodecomp/unitsplit.py`, `bodecomp/coffwrite.py`, `bodecomp/relink.py`, `tools/delink.sh`, `tools/ghidra_scripts/ExportTextObject.java`, `tools/ghidra_scripts/ExportDelinkTables.java`, `tools/ghidra_scripts/ExportUnits.java`
-- Input: the Ghidra project, `config/symbols.txt` and `orig/default.xbe`.
+- Files: `bodecomp/split.py`, `bodecomp/unitsplit.py`, `bodecomp/coffwrite.py`, `bodecomp/relink.py`, `tools/delink.sh`
+- Input: `config/symbols.txt` and `orig/default.xbe`.
 - Output: `build/target/units.txt`, `build/target/text.obj`, `build/target/relocs.tsv`, `build/target/symbols.tsv`, one object per unit in `build/target/units/`, and `build/relink-report.txt`.
-- Commands: `uv run python -m bodecomp.split` writes the units list from the function starts. `tools/delink.sh` (server stopped) runs `ExportTextObject.java` and `ExportDelinkTables.java` headless, then `uv run python -m bodecomp.unitsplit` cuts the units. `uv run python -m bodecomp.relink` links every unit at its original address and compares the result with `.text`. `uv run python -m bodecomp.unitsplit --compare <folder>` compares the cut with the objects that `ExportUnits.java` writes.
+- Commands: `uv run python -m bodecomp.split` writes the units list from the function starts. `tools/delink.sh` writes the relocations and the symbols with `hemo export`, deletes the old units, and cuts the new ones with `uv run python -m bodecomp.unitsplit`. `uv run python -m bodecomp.relink` links every unit at its original address and compares the result with `.text`. `uv run python -m bodecomp.unitsplit --compare <folder>` compares the units with those of another folder.
 - How: `coffwrite.py` writes COFF objects for `unitsplit.py`.
-- Tests: `tests/test_split.py`, `tests/test_unitsplit.py`, `tests/test_coffwrite.py`, `tests/test_relink.py`.
-- Decisions and findings: ADR-0006 (per-unit objects and the re-link gate), F-0085 (a stale units list).
+- Tests: `tests/test_split.py`, `tests/test_unitsplit.py`, `tests/test_coffwrite.py`, `tests/test_relink.py`, `tests/test_delink.py`.
+- Decisions and findings: ADR-0006 (per-unit objects and the re-link gate), ADR-0026 (the tables come from hemo), F-0085 (a stale units list).
 
 ## SDK names from the XDK libraries
 
@@ -48,7 +60,7 @@ Purpose: name the SDK code in the XBE from byte matches against the libraries th
 
 - Files: `bodecomp/arlib.py`, `bodecomp/libmatch.py`, `bodecomp/libscan.py`
 - Input: `orig/default.xbe`, `tools/xdk/xbox/lib/` and `config/symbols.txt`.
-- Output: `sdk` names in `config/symbols.txt`, pushed to Ghidra with `sync apply`.
+- Output: `sdk` names in `config/symbols.txt`.
 - Commands: `uv run python -m bodecomp.libmatch`.
 - How: `arlib.py` reads the members of a `.lib` archive. `libmatch.py` compares each function with the library functions, and skips the bytes at relocation sites. `libscan.py` finds the files that contain a byte string; only its test uses it.
 - Tests: `tests/test_arlib.py`, `tests/test_libmatch.py`, `tests/test_libscan.py`.
@@ -79,12 +91,13 @@ Purpose: write and match the C++ for small game functions by their byte shape, s
 
 ## Code outside functions
 
-Purpose: find code in `.text` that no Ghidra function covers, and create functions for it.
+Purpose: find code in `.text` that no function covers, and add functions for it to `config/symbols.txt`.
 
-- Files: `bodecomp/gaps.py`, `tools/create-functions.sh`, `tools/ghidra_scripts/CreateFunctions.java`
+- Files: `bodecomp/gaps.py`, `tools/create-functions.sh`
 - Input: `orig/default.xbe` and `config/symbols.txt`.
-- Output: `build/target/candidates.txt`, `build/target/starts.txt`, `build/create-functions.log` and `build/create-functions-rejected.txt`.
-- Commands: `uv run python -m bodecomp.gaps report|candidates|starts`, then `tools/create-functions.sh` with the server stopped. `tools/rebuild-ghidra.sh` also runs `gaps starts` and `tools/create-functions.sh`.
+- Output: `build/target/candidates.txt`, new rows in `config/symbols.txt` and `build/create-functions-rejected.txt`. `gaps starts` writes `build/target/starts.txt` for `tools/rebuild-ghidra.sh`.
+- Commands: `uv run python -m bodecomp.gaps report|candidates`, then `tools/create-functions.sh`, which runs `gaps create`.
+- How: `gaps create` writes a copy of `config/symbols.txt` with all new starts, drops those that `hemo check` finds wrong, and takes the sizes from `hemo funcs`.
 - Tests: `tests/test_gaps.py`, `tests/test_create_functions.py`.
 - Decisions and findings: F-0016, F-0026, F-0082.
 
@@ -92,10 +105,10 @@ Purpose: find code in `.text` that no Ghidra function covers, and create functio
 
 Purpose: name game functions from the strings they reference, and record names from matches.
 
-- Files: `bodecomp/strings.py`, `bodecomp/names.py`, `tools/export-strings.sh`, `tools/ghidra_scripts/ExportStringRefs.java`
-- Input: the Ghidra project, `config/symbols.txt` and `config/functions.csv`.
+- Files: `bodecomp/strings.py`, `bodecomp/names.py`, `tools/export-strings.sh`
+- Input: `orig/default.xbe`, `config/symbols.txt` and `config/functions.csv`.
 - Output: `build/strings.tsv`, and `string` and `matched` names in `config/symbols.txt`.
-- Commands: `tools/export-strings.sh` (server stopped), then `uv run python -m bodecomp.names stated|batch N|set|clear|check`. `names set 0xADDRESS NAME src/PATH.cpp` records a matched name.
+- Commands: `tools/export-strings.sh`, which runs `hemo export`, then `uv run python -m bodecomp.names stated|batch N|set|clear|check`. `names set 0xADDRESS NAME src/PATH.cpp` records a matched name.
 - How: `strings.py` reads `build/strings.tsv` for `names.py` and `trivial.py`.
 - Tests: `tests/test_strings.py`, `tests/test_names.py`, `tests/test_export_strings.py`.
 - Decisions and findings: ADR-0008 (string names), ADR-0009 (names from matching), ADR-0011 (matched names), F-0032, F-0033.
@@ -117,21 +130,21 @@ Purpose: report progress, and keep `docs/FINDINGS.md` in its form.
 Purpose: give each Claude session the current state, and give the agents only the tools they need.
 
 - Files: `bodecomp/agent_tools.py`, `tools/session-start.sh`
-- Input: git, GitHub (`gh`), `docs/FINDINGS.md`, `config/symbols.txt` and `ghidra/.sync-stamp`, and the ghidra-mcp schema from the running server or from a snapshot.
-- Output: the text the hook prints; the `ghidra-read` tool block in `.claude/agents/matcher.md` and `.claude/agents/reviewer.md`, and the allowed tools in `.claude/settings.json`.
+- Input: git, GitHub (`gh`), `docs/FINDINGS.md`, `hemo info`, and the tool list of `hemo mcp`.
+- Output: the text the hook prints; the `hemo-read` tool block in `.claude/agents/matcher.md` and `.claude/agents/reviewer.md`, and the allowed tools in `.claude/settings.json`.
 - Commands: `tools/session-start.sh` (run by the SessionStart hook in `.claude/settings.json`), `uv run python -m bodecomp.agent_tools`.
-- How: the hook prints the generated state of the work (branch, running processes, Ghidra project freshness, Ghidra writer, pull requests, assigned issues, next command, last merged pull request), whether ghidra-mcp is up, and the open and active findings, in 40 lines or fewer (ADR-0021). When `build/overnight/run.json` holds a live unattended run, it adds one line from `bodecomp.overnight hook-line` (ADR-0023). The agents are `namer` (the only one that writes to Ghidra), `matcher` and `reviewer`, in `.claude/agents/`.
+- How: the hook prints the generated state of the work (branch, whether hemo is ready, running processes, Ghidra writer, pull requests, assigned issues, last merged pull request) and the open and active findings, in 40 lines or fewer (ADR-0021). When `build/overnight/run.json` holds a live unattended run, it adds one line from `bodecomp.overnight hook-line` (ADR-0023). The agents are `namer` (the only one that writes names), `matcher` and `reviewer`, in `.claude/agents/`. All three load the skill `.claude/skills/hemo/`.
 - Tests: `tests/test_session_start.py`, `tests/test_agent_tools.py`.
-- Decisions and findings: ADR-0003, ADR-0007, ADR-0010, ADR-0015, F-0023, F-0025.
+- Decisions and findings: ADR-0003, ADR-0007, ADR-0010, ADR-0015, ADR-0026, F-0025.
 
 ## An unattended run
 
 Purpose: give a session that runs matcher batches for a set number of hours a clock, a progress count and a check before it starts ([ADR-0023](adr/0023-unattended-run.md)).
 
 - Files: `bodecomp/overnight.py`
-- Input: git, `config/functions.csv`, `orig/default.xbe`, `config/symbols.txt` and `ghidra/.sync-stamp`, the ghidra-mcp server, and GitHub through `gh`.
+- Input: git, `config/functions.csv`, `orig/default.xbe`, `hemo info`, and GitHub through `gh`.
 - Output: `build/overnight/run.json` (start, limit, run branch, counts at the start, end) and `build/overnight/log.tsv` (one row per `status` call), and the run branch `match/night-<YYYY-MM-DD>`.
 - Commands: `uv run python -m bodecomp.overnight preflight|start <duration>|status|finish`.
-- How: `preflight` runs eight checks and the gate of `AGENTS.md`. `start` makes the run branch from `main` when the checkout is clean and `main` equals `origin/main`, adds `-2`, `-3` and so on when the name exists here or on `origin`, and keeps the first start time when a run is live. `status` prints the clock, a wrap-up line at 85 percent of the limit and a stall line after 30 minutes with no commit and no journal line. `finish` checks that the checkout is clean and is the head of the pull request, runs the gate and `ledger --check`, marks the pull request ready when they pass, and ends the run. The tests replace `gh`, the gate commands, the server check and the clock with fakes.
+- How: `preflight` runs seven checks and the gate of `AGENTS.md`. `start` makes the run branch from `main` when the checkout is clean and `main` equals `origin/main`, adds `-2`, `-3` and so on when the name exists here or on `origin`, and keeps the first start time when a run is live. `status` prints the clock, a wrap-up line at 85 percent of the limit and a stall line after 30 minutes with no commit and no journal line. `finish` checks that the checkout is clean and is the head of the pull request, runs the gate and `ledger --check`, marks the pull request ready when they pass, and ends the run. The tests replace `gh`, the gate commands, the hemo check and the clock with fakes.
 - Tests: `tests/test_overnight.py`, and `tests/test_overnight_settings.py` for the permissions of `config/overnight-settings.json`.
 - Decisions and findings: ADR-0023, `docs/research/10-overnight-design.md` (R2 to R4).

@@ -44,8 +44,8 @@ Findings from the strings, re-checked in Ghidra during M1 (details in `docs/m1-r
 
 ## Working rules
 
-- **Use ghidra-mcp for analysis questions.** Anything about functions, references, strings, types or call graphs is answered through ghidra-mcp against the Ghidra project, not by guessing and not by text-searching the raw binary. A raw search finds bytes that look right but are not code or data references, which produces false findings. Raw byte searches are acceptable only before the Ghidra project exists, and their results stay marked preliminary until Ghidra confirms them.
-- Text files in git are the source of truth. Ghidra is the workbench (see Architecture).
+- **Use hemo for analysis questions.** Anything about functions, references, strings or call graphs is answered by hemo (ADR-0026), not by guessing and not by text-searching the raw binary. A raw search finds bytes that look right but are not code or data references, which produces false findings. A result of a raw search stays marked preliminary until hemo confirms it.
+- Text files in git are the source of truth (see Architecture).
 - When a claim says X caused Y, it says whether there is evidence or it is a guess.
 - A toolchain problem that costs time becomes a GitHub issue labeled `needs-triage`, with the symptom, the cause (evidence or guess) and the fix.
 - Repo documents are ASCII only.
@@ -55,12 +55,11 @@ Findings from the strings, re-checked in Ghidra during M1 (details in `docs/m1-r
 ```
 ISO -> orig/default.xbe (hash-checked)
         |
-   Ghidra (ghidra-xbe loader, headless via ghidra-mcp)
-        |  auto-analysis + XDK library signatures + names from GC/Sims 2
+   hemo  <----  config/symbols.txt   (function starts, and names from the XDK libraries,
+        |                             the strings, GC/Sims 2 and the matches)
+        |  C, instructions, references, strings
         v
-   config/*.txt  <---- sync ---->  Ghidra project
-        |
-   ghidra-delinker -> build/target/units/<unit>.obj   (original code, relocations recovered)
+   hemo export -> build/target/units/<unit>.obj   (original code, relocations recovered)
         |  bodecomp.relink: re-linking every unit must reproduce .text
         v
    src/**/*.cpp -> VC71 CL.Exe under wibo -> bodecomp.match (per function)
@@ -78,31 +77,29 @@ Repo layout:
 - `src/`: the decompiled C++. `src/game/trivial/` is written by `bodecomp.trivial generate`.
 - `docs/m0-results.md` to `docs/m4-results.md` and `docs/thunk-trial-results.md`: the results of each milestone and batch.
 
-The Ghidra project can always be rebuilt from `orig/default.xbe` plus the `config/` files. Agents edit in Ghidra through ghidra-mcp, and a sync script writes the changes back to `config/`, so nothing important lives only in the Ghidra project.
+hemo derives its answers from `orig/default.xbe` plus the `config/` files at each call, so nothing important lives outside git. Before ADR-0026 a Ghidra project with the ghidra-mcp server, the ghidra-xbe loader and the ghidra-delinker extension did this work. That ADR says why it changed, and the function starts in `config/symbols.txt` still come from Ghidra's import (M1, M2a).
 
-Tools, as checked on 2026-10-10:
+Tools:
 
-- bethington/ghidra-mcp: targets Ghidra 12.2 on its `dev` branch (the v7.0.0 release targets 12.1.4), runs headless or with the GUI, and has write access.
-- XboxDev/ghidra-xbe: the XBE loader, latest build 2026-10-16, for Ghidra 12.1.4. It has no build for Ghidra 12.2, so it is built from source at b5171ca against the installed Ghidra.
-- boricj/ghidra-delinker-extension: v0.9.3, with a build for Ghidra 12.2. It exports x86 COFF objects.
-- decompals/wibo: 1.2.0, ships a macOS binary.
+- hemo 0.1.0, see `docs/WORKFLOW.md`, "hemo".
+- decompals/wibo: 1.2.0, ships a macOS binary (checked on 2026-10-10).
 
 ## Phase 1: analysis and naming
 
-**Load.** Ghidra opens `default.xbe` with ghidra-xbe, and kernel imports are named by ordinal. The function count from auto-analysis is cross-checked against the xboxrecomp disassembler, which found 14,083 functions in Mercenaries, a game of similar size.
+**Load.** Kernel imports are named by ordinal. The function starts come from Ghidra's auto-analysis of M1, whose count was cross-checked against the xboxrecomp disassembler, which found 14,083 functions in Mercenaries, a game of similar size.
 
 **Name tiers.** Every name in `symbols.txt` carries a tier and its evidence. A name can only be raised to a higher tier when there is new evidence for it.
 
 1. `sdk` (exact). Each function's bytes are compared with every function in the XDK 5558.2 .lib files, skipping bytes at relocation sites (bodecomp/libmatch.py). That is the same evidence Ghidra's Function ID uses, done without a Ghidra project of the libraries. This names the SDK code: the D3D, DSOUND, XMV, XGRPH and XPP sections and the C runtime inside `.text`. SDK functions are never decompiled. The final build links the original `.lib` files.
 2. `gc` (strong). Names carried over from the Sims 2 GameCube symbol map (natebag/Sims2DECOMP, 36,913 symbols) and from daftblazer/bustin-out-decomp. Size alignment does not work across different CPUs and compilers, so matches rely on evidence that survives recompiling: shared string references, shared numeric constants, call-graph neighbors of functions already named, and vtable shape. A `gc` name needs two independent kinds of evidence, and both are recorded.
 3. `string` (medium). Names inferred from a function's own strings (ADR-0008).
-4. `auto`. Ghidra's `FUN_xxxxxxxx` placeholders.
+4. `auto`. The `FUN_xxxxxxxx` placeholders.
 
 A fifth tier, `matched`, came later (ADR-0011). A function whose C++ compiles to its original bytes takes the name the compiler gives it, with its source file as evidence. After M2b, functions are named when they are matched, not in separate naming passes (ADR-0009). `gc` naming is deferred until its revisit condition holds (F-0029).
 
 **Types.** Struct and class layouts start from daftblazer's headers. GCC 2.95 and MSVC 7.1 can disagree on vtable pointer placement, bitfield layout and empty-base handling, so each imported type is checked against the field offsets the Xbox code actually uses before anyone relies on it.
 
-**Relocations.** Ghidra's references feed the delinker after a review for constants that only look like addresses. The check is mechanical: re-linking every target object at its original address must reproduce `.text` byte for byte.
+**Relocations.** `hemo export` makes the relocations from the references that it finds in the code. The check is mechanical: re-linking every target object at its original address must reproduce `.text` byte for byte.
 
 ## Phase 1: the build and matching loop
 
@@ -135,11 +132,11 @@ Work is tracked in GitHub issues. `docs/agents/workflow.md` gives the stages, fr
 
 **Roles:**
 
-- Namer: Works in Ghidra through ghidra-mcp, one engine or game module at a time. It assigns `gc` and `string` names with their evidence and runs the sync. Only one namer writes to the Ghidra project at a time.
-- Matcher: Takes a batch of 20 functions from `match candidates 20 --min-size 17`. It reads Ghidra through ghidra-mcp without writing to it, and writes C++ in its own git worktree.
+- Namer: Names one engine or game module at a time in `config/symbols.txt`, from what hemo shows. It assigns `gc` and `string` names with their evidence. Only one namer works at a time.
+- Matcher: Takes a batch of 20 functions from `match candidates 20 --min-size 17`. It reads the original code with hemo, and writes C++ in its own git worktree.
 - Reviewer: A separate agent pass, then the user. It checks the change against rules `S1` to `S4` of `CODING_STANDARDS.md`: plausible source, evidence for claims, evidence for names, and staying in the task.
 
-**What a matcher gets for each function:** the target assembly, Ghidra's decompiled version (through ghidra-mcp), daftblazer's GameCube C++ if that function is matched there, the context header, and any callers and callees already decompiled.
+**What a matcher gets for each function:** the target assembly and the decompiled version (both through hemo), daftblazer's GameCube C++ if that function is matched there, the context header, and any callers and callees already decompiled.
 
 **Order of work.** Leaf functions come first and work moves up the call graph, because a caller's code depends on its callees' signatures. Within a module, the smallest functions go first. Only one matcher works in a module at a time.
 
@@ -201,12 +198,12 @@ Then move to a halo-1-style csplit layout and start matching `.data` and `.rdata
 | False relocations | The re-link check and the relocation comparison of `bodecomp.match` |
 | Wrong names carried over from GameCube | The two-evidence rule and the tiers |
 | A `nonmatching` function does not fit the extent of the original | It stays out of the rebuilt XBE (ADR-0025). Phase 2 does not block matching. If the harness stalls, xemu can run the rebuilt XBE for behavior checks, which needs BIOS and MCPX dumps from the user's console |
-| Two agents writing to Ghidra at once | Only one namer writes at a time |
+| Two agents changing the same name | Only one namer writes at a time, and git shows a conflict in `config/symbols.txt` |
 | Copyrighted files in git | The ISO, the XDK and anything extracted stay gitignored |
 
 ## Testing the tools
 
-The project's own scripts are tested with pytest on small synthetic COFF fixtures: the Ghidra sync, symbol pairing, the progress report and the regression gate. Tests never read the ISO. The tests that compile with VC71 run only when `tools/xdk/` and `tools/wibo` are set up, and are skipped otherwise.
+The project's own scripts are tested with pytest on small synthetic COFF fixtures and a stand-in for hemo: new functions, symbol pairing, the progress report and the regression gate. Tests never read the ISO. The tests that compile with VC71 run only when `tools/xdk/` and `tools/wibo` are set up, and are skipped otherwise.
 
 ## References
 

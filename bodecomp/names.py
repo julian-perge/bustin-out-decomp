@@ -14,7 +14,7 @@ from bodecomp.symbols import Entry, read_symbols, write_symbols
 from bodecomp.sync import is_auto
 
 SYMBOLS = Path("config/symbols.txt")
-# A literal Class::Method name is allowed because sync cannot create Ghidra
+# A literal Class::Method name is allowed because config/symbols.txt has no
 # namespaces; ADR-0008 records why.
 NAME = re.compile(r"^[A-Za-z_]\w*(?:::~?[A-Za-z_]\w*)*$")
 EVIDENCE = re.compile(r"^(?:string|stated):0x[0-9A-F]{8}(?:,0x[0-9A-F]{8})*$")
@@ -235,7 +235,7 @@ def main(argv: list[str] | None = None) -> int:
             print(error, file=sys.stderr)
             return 1
         write_symbols(args.symbols, entries)
-        print(f"named {len(found)} functions from stated names; run sync apply")
+        print(f"named {len(found)} functions from stated names")
         return 0
 
     try:
@@ -249,7 +249,7 @@ def main(argv: list[str] | None = None) -> int:
         print(error, file=sys.stderr)
         return 1
     write_symbols(args.symbols, entries)
-    print(f"{args.command} 0x{int(args.address, 16):08X} done; run sync apply")
+    print(f"{args.command} 0x{int(args.address, 16):08X} done")
     return 0
 
 

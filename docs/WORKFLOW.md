@@ -2,7 +2,26 @@
 
 How to run the tools without rediscovering them. The method is in `docs/METHODOLOGY.md`; decisions are in `docs/adr/`; facts are in `docs/FINDINGS.md`.
 
+## hemo
+
+`hemo` answers questions about the original code: C, instructions, references, strings, memory and names. It is one program without a server, a project or a lock (ADR-0026). It reads `orig/default.xbe`, `config/symbols.txt` and the library tables in `config/hemo/`, which `config/hemo.json` names, and an edit of a name shows in its next answer. Each worktree has its own `config/`, so many agents can ask at the same time.
+
+- Install: hemo comes from the repo `hemolysis`, which is not public. In its checkout, `blood run dev.main -- build` writes the program to `tools/bin/`. Put it on the `PATH`, or put its path in the variable `HEMO`. The scripts and `bodecomp` look at `HEMO` first. The MCP server and the agents need it on the `PATH`.
+- Check: `hemo info` prints the version and the files in use. The session hook runs it too and prints one `hemo:` line. The first question after a change of hemo or of a function start takes some seconds.
+- `.mcp.json` is untracked and git-ignored. Create it on each machine with this content:
+
+  ```json
+  {"mcpServers": {"hemo": {"type": "stdio", "command": "hemo", "args": ["mcp"]}}}
+  ```
+- How to ask is in the skill `.claude/skills/hemo/SKILL.md`. It is a copy of `skills/hemo/` in hemolysis, so change it there.
+- After an update of hemo: copy the skill and the tables of `config/hemo/` again, run `uv run python -m bodecomp.agent_tools`, which writes the read-only tools into the agent files and `.claude/settings.json`, then make the units again ("Delink and re-link") and run `uv run python -m bodecomp.match --check`.
+- `matcher` and `reviewer` get no tool that writes. The one that does is `export`, which replaces files in `build/`.
+- Do not set `HEMO_FACTS`. It is a test variable of hemo, and with it an edit of `config/symbols.txt` does not show.
+- When an answer of hemo looks wrong, follow ADR-0026, "When hemo is wrong".
+
 ## The ghidra-mcp server
+
+Nothing in this file needs the server or the Ghidra project since ADR-0026.
 
 - Start: `tools/ghidra-mcp-headless.sh` (port 8089, project `ghidra/BustinOut.gpr`). Check it with `curl -s http://127.0.0.1:8089/check_connection`.
 - Stop: `pkill -f '[G]hidraMCPHeadlessServer'`. The brackets keep the pattern from matching the shell that runs `pkill`: in a Claude Code Bash call, the plain pattern also stops that shell.
@@ -26,42 +45,49 @@ How to run the tools without rediscovering them. The method is in `docs/METHODOL
 - The scripts that run Ghidra source `tools/env.sh`, which sets `GHIDRA_HOME`. An existing `GHIDRA_HOME` wins. Otherwise it uses the newest `Cellar/ghidra/<version>/libexec` under `brew --prefix` (`$HOMEBREW_PREFIX`, then `/opt/homebrew`, when `brew` is not on `PATH`). When none holds `support/analyzeHeadless`, it prints the paths it tried and exits 1.
 - The headless server opens no program. Pass `program="default.xbe"` to every ghidra-mcp tool call (F-0024).
 - `apply_data_type` clears the range unless `clear_existing` is false (F-0011).
-- After a ghidra-mcp update, refresh the read-only tool list: `uv run python -m bodecomp.agent_tools`.
 
 ## Rebuilding the Ghidra project from text
 
 1. With the server running, `uv run python -m bodecomp.sync export`, then commit `config/symbols.txt`.
-2. Stop the server, then `tools/rebuild-ghidra.sh`. It refuses to run while the server is up or `symbols.txt` is uncommitted. After the import it runs `tools/create-functions.sh` over every function start in `symbols.txt`, so functions that the import's analysis misses are created again, and it fails if any listed start does not end up as a function start.
-3. Start the server, open the program (`curl -s -X POST http://127.0.0.1:8089/open_program -H 'Content-Type: application/json' -d '{"path": "/default.xbe", "auto_analyze": false}'`), then `uv run python -m bodecomp.sync apply` and `uv run python -m bodecomp.sync check`. Expect 0 differences both ways. With 0 differences, `sync check` writes `ghidra/.sync-stamp`: the SHA-256 of `config/symbols.txt` and the SHA-256 of the address and kind columns of its `function` lines. No other command writes it, and a check with a difference leaves it unchanged (ADR-0021, ADR-0022). The session-start hook compares the stamp with `config/symbols.txt` and prints one `ghidra project:` line: level, no stamp, function starts changed (rebuild), or names changed (`sync apply`, then `sync check`). A function rename or size change counts as names changed.
+2. Stop the server, then `tools/rebuild-ghidra.sh`. It refuses to run while the server is up or `symbols.txt` is uncommitted. After the import it runs `CreateFunctions.java` over every function start in `symbols.txt`, so functions that the import's analysis misses are created again, and it fails if any listed start does not end up as a function start.
+3. Start the server, open the program (`curl -s -X POST http://127.0.0.1:8089/open_program -H 'Content-Type: application/json' -d '{"path": "/default.xbe", "auto_analyze": false}'`), then `uv run python -m bodecomp.sync apply` and `uv run python -m bodecomp.sync check`. Expect 0 differences both ways. With 0 differences, `sync check` writes `ghidra/.sync-stamp`: the SHA-256 of `config/symbols.txt` and the SHA-256 of the address and kind columns of its `function` lines. No other command writes it, and a check with a difference leaves it unchanged (ADR-0021, ADR-0022). `uv run python -m bodecomp.sync freshness` compares the stamp with `config/symbols.txt` and prints one line: level, no stamp, function starts changed (rebuild), or names changed (`sync apply`, then `sync check`).
 
 ## Delink and re-link
 
-- `tools/delink.sh` writes `build/target/text.obj`, the delinker tables `build/target/relocs.tsv` and `build/target/symbols.tsv`, and one object per unit to `build/target/units/` (ADR-0006). Stop the server first; both open the same project.
+- `tools/delink.sh` writes `build/target/text.obj`, the relocations `build/target/relocs.tsv` and the symbols `build/target/symbols.tsv` with `hemo export`. Then it deletes `build/target/units/` and writes one object per unit there (ADR-0006).
 - Run `uv run python -m bodecomp.split` before each delink. `tools/delink.sh` cuts the units that `build/target/units.txt` lists and does not write that file, so a list from before a change to the function starts in `config/symbols.txt` gives wrong units, and the re-link gate does not notice (F-0085).
-- After a delinker update, check the split against the delinker itself: run `ExportUnits.java` headless on a copy of the project into a folder, then `uv run python -m bodecomp.unitsplit --compare <folder>`. It must report 0 objects differ.
+- After an update of hemo, move `build/target/units` to another folder before the delink, then run `uv run python -m bodecomp.unitsplit --compare <folder>`. Each object that differs needs a reason, because the re-link gate also passes with a relocation missing.
 - `uv run python -m bodecomp.relink` must report 0 mismatched bytes, 0 unresolved names and 0 unit problems (ADR-0006).
 
 ## Function discovery
 
-Code that no Ghidra function covers is invisible to the units and to the namer (F-0016, F-0026). With the server stopped:
+Code that no function covers is invisible to the units and to the namer (F-0016, F-0026).
 
 1. `uv run python -m bodecomp.gaps report` prints the gaps in `.text` (bytes that no function in `symbols.txt` covers) and how many of their bytes are not `0xCC` padding.
 2. `uv run python -m bodecomp.gaps candidates` writes `build/target/candidates.txt`: each 16-byte-aligned address in a gap whose previous byte is padding and whose own byte is not. The list is preliminary; it comes from raw bytes.
-3. `tools/create-functions.sh` first disassembles the candidates from the lowest address up, then creates the functions from the highest address down and runs auto-analysis on the changes. It rejects data, an address inside an instruction of lower code (`mid-instruction`: a `0xCC` operand byte looks like padding), a new function that the instruction before it falls through to (`falls-through`: a `0xCC` that ends an SSE instruction), bytes that do not disassemble, and addresses Ghidra will not make a function; an address that analysis turns into a function start afterwards is not counted. The reasons are in `build/create-functions-rejected.txt`; a `bad-instruction` line also names the first address where disassembly failed, which counts an error mark that was already there when the flow reaches that address and finds no instruction. Instructions outside functions that conflict with a candidate (Ghidra's analysis disassembles from constants that look like addresses) are cleared and not restored, even when the candidate is rejected.
-4. Start the server, open the program, then `uv run python -m bodecomp.sync export` and commit `config/symbols.txt`; the rebuild recreates these functions from it. `sync export` keeps a named data entry that Ghidra does not list, because Ghidra lists a label only on defined data (F-0010); a function Ghidra no longer has is dropped.
+3. `tools/create-functions.sh` adds a row to `config/symbols.txt` for each candidate in which it finds no mistake. The reasons for a reject:
+   - `inside-function`: an existing function reaches the address by a jump, and nothing calls it. The function would lose that part of its body.
+   - `inside-instruction`: the address is inside an instruction of other code. A `0xCC` operand byte looks like padding.
+   - `falls-into`: the code before the address goes on into it, and nothing calls it or points at it. A `0xCC` can end an SSE instruction. A plain number in an instruction does not count as a pointer, because it is often a size or a flag.
+   - Each other kind of `hemo check`, such as bytes that do not decode, or data.
+
+   The addresses and the reasons are in `build/create-functions-rejected.txt`. A real function can be among them: one that is only reached by a jump from another function, or one behind the byte table of a `switch`. Read the code, then add its row by hand. A new start that is called takes its code from the function around it, so the command also corrects the sizes that change and prints them. Look at a new start that only a new function jumps to: it can be a return that the two share.
+4. Commit `config/symbols.txt`, then make the units again ("Delink and re-link").
+
+To remove a function or to change a start by hand, edit its row and run `hemo check`. It prints each row whose start is wrong or whose size is not that of its body, and ends with 1 when there is one. Today it ends with 1 in any case, because of the two wrong starts of F-0276 and the ten old sizes of F-0278. It accepts a start at the target of a jump inside another function, and a start that code of no function goes on into (F-0277). `tools/create-functions.sh` with a file that lists the address rejects both, so use that for a new start.
 
 ## SDK names
 
-- `uv run python -m bodecomp.libmatch` renames SDK functions from the stamped XDK libraries (ADR-0005). Reruns are idempotent (F-0012). Run `sync apply` afterwards to push the names into Ghidra.
+- `uv run python -m bodecomp.libmatch` renames SDK functions from the stamped XDK libraries (ADR-0005). Reruns are idempotent (F-0012).
 
 ## String names
 
-Game functions are named from the strings they reference (ADR-0008). With the server stopped, `tools/export-strings.sh` writes `build/strings.tsv`; export it again after functions change.
+Game functions are named from the strings they reference (ADR-0008). `tools/export-strings.sh` writes `build/strings.tsv` with `hemo export`; export it again after functions change.
 
 1. `uv run python -m bodecomp.names stated` names functions whose own string states `Class::Method()`.
 2. `uv run python -m bodecomp.names batch N` lists batch N: each game function with strings, its current name and tier, and its strings with their addresses. The batches are numbered over all such functions, named or not, so batch N stays the same.
-3. A namer records a name with `uv run python -m bodecomp.names set 0xADDRESS NAME string:0xSTRING[,0xSTRING]`, or removes one with `names clear 0xADDRESS`. Never rename a game function in Ghidra directly: `sync export` stops on such names.
-4. After a batch, with the server up and `default.xbe` open (see "The ghidra-mcp server"): `uv run python -m bodecomp.sync apply`, then `sync check` (0 differences) and `names check` (0 problems).
+3. A namer records a name with `uv run python -m bodecomp.names set 0xADDRESS NAME string:0xSTRING[,0xSTRING]`, or removes one with `names clear 0xADDRESS`.
+4. After a batch: `hemo check` (nothing about a row that the batch changed) and `names check` (0 problems).
 
 Rules for a name:
 
@@ -131,7 +157,7 @@ A batch is 20 functions from `match candidates 20 --min-size 17`; smaller functi
 1. The lead picks the functions with `match candidates`, creates a worktree with the recipe below and gives them to one `matcher`.
 2. The matcher writes the sources and runs `bodecomp.match` until each function is `matched`, or parked after five honest attempts.
 3. A `reviewer` reruns `bodecomp.match` in the worktree and reads the sources.
-4. The lead merges, then runs the full gate: `bodecomp.match --check` with every claimed function `matched`, `pytest`, `ruff check`, and after recording any real names, `sync check` with 0 differences, `names check` with 0 problems, `ledger --check` and `findings check`.
+4. The lead merges, then runs the full gate: `bodecomp.match --check` with every claimed function `matched`, `pytest`, `ruff check`, and after recording any real names, `names check` with 0 problems, `ledger --check` and `findings check`.
 
 ### A matcher's worktree
 
@@ -165,13 +191,13 @@ The user starts the run after `preflight` passes. Every run is in Code Mode, so 
 
 Then the user types `/goal ` by hand, pastes the condition of `docs/research/11-overnight-prompt.md` after it and presses Enter. A pasted block that starts with the word `/goal` is sent as plain text and sets no goal. The rehearsals of 2026-11-25 and 2026-12-01 ran that way: no goal was set, and none came back after a resume. The `/goal active` indicator shows that the goal is set, and `/goal` alone prints the condition. After a stop, `claude --continue` with the same two options restores the goal, but it starts no turn, so the user then types `continue`.
 
-`config/overnight-settings.json` adds allow rules for the routine commands and deny rules for the Ghidra writes, the rebuild, the delink, a merge of the pull request, a forced link, a force push and the common written forms of a push to `main`. The rules for `sync apply`, `names set` and `names clear` also match an option before the subcommand. `tests/test_overnight_settings.py` checks sample commands against the rules. Its lists merge with those of `.claude/settings.json`. `.claude/settings.json` gets no deny rule, so the daytime rebuild still works. A deny rule matches the command as it is written, so a push to `main` that is written another way is not blocked by it. Forms such as `uv run --quiet python -m bodecomp.sync apply` match no allow rule and no deny rule, and the auto-mode classifier judges them. The run must not set `GHIDRA_DEBUGGER_URL` or `GHIDRA_DEBUGGER_TOOLS`, because the deny list leaves out the WinDbg proxy tools of the ghidra-mcp bridge.
+`config/overnight-settings.json` adds allow rules for the routine commands and deny rules for the writes of names and functions, the rebuild, the delink, `hemo export`, a merge of the pull request, a forced link, a force push and the common written forms of a push to `main`. The rules for `sync apply`, `names set` and `names clear` also match an option before the subcommand. `tests/test_overnight_settings.py` checks sample commands against the rules. Its lists merge with those of `.claude/settings.json`. `.claude/settings.json` gets no deny rule, so the daytime rebuild still works. A deny rule matches the command as it is written, so a push to `main` that is written another way is not blocked by it. Forms such as `uv run --quiet python -m bodecomp.sync apply` match no allow rule and no deny rule, and the auto-mode classifier judges them.
 
 ### Commands
 
-- `uv run python -m bodecomp.overnight preflight`: one line per check, then `preflight: pass`, or `preflight: fail` with exit 1. The checks: no tracked file has an uncommitted change, `main` equals `origin/main` after `git fetch origin main`, `orig/default.xbe` has the expected SHA-256, `build/target`, `build/strings.tsv`, `tools/wibo` and `tools/xdk` exist, `sync freshness` reports a level Ghidra project, the ghidra-mcp server answers, `gh auth status` passes, no open `ghidra-writer` issue is assigned, and the gate of `AGENTS.md` ("Every task") passes. The user runs it before the night, and the lead runs it again as its first step.
+- `uv run python -m bodecomp.overnight preflight`: one line per check, then `preflight: pass`, or `preflight: fail` with exit 1. The checks: no tracked file has an uncommitted change, `main` equals `origin/main` after `git fetch origin main`, `orig/default.xbe` has the expected SHA-256, `build/target`, `build/strings.tsv`, `tools/wibo` and `tools/xdk` exist, `hemo info` can read the game and the names, `gh auth status` passes, no open `ghidra-writer` issue is assigned, and the gate of `AGENTS.md` ("Every task") passes. The user runs it before the night, and the lead runs it again as its first step.
 - `uv run python -m bodecomp.overnight start 8h`: writes the start time, the limit, the run branch and the counts to `build/overnight/run.json`, and makes and switches to the run branch from `main`. It refuses a checkout with an uncommitted change, and a `main` that differs from `origin/main`. When the branch of the date exists here or on `origin`, such as after a rehearsal on the same day, it adds `-2`, `-3` and so on, and prints the branch it made. When a run is live, it changes nothing and prints the status. So a resumed or compacted session that runs it again keeps the clock.
-- `uv run python -m bodecomp.overnight status`: elapsed and remaining time, batches merged, functions matched and parked since the start, minutes since the last commit on the run branch or the last change to `build/overnight/journal.md`, whichever is later, the open worktrees, and whether the ghidra-mcp server answers. It appends the same numbers as one row to `build/overnight/log.tsv`. At 85 percent of the limit it prints `wrap up: start no new batch`, and at the limit `remaining: 0m`. When neither has come for longer than 30 minutes (`STALL_MINUTES`), it prints `stalled: stop the running matcher, then follow rule 11 for its open functions`. The matcher's `build/batch-state.txt` shows which functions are open ("A matcher's worktree").
+- `uv run python -m bodecomp.overnight status`: elapsed and remaining time, batches merged, functions matched and parked since the start, minutes since the last commit on the run branch or the last change to `build/overnight/journal.md`, whichever is later, the open worktrees, and whether hemo is ready. It appends the same numbers as one row to `build/overnight/log.tsv`. At 85 percent of the limit it prints `wrap up: start no new batch`, and at the limit `remaining: 0m`. When neither has come for longer than 30 minutes (`STALL_MINUTES`), it prints `stalled: stop the running matcher, then follow rule 11 for its open functions`. The matcher's `build/batch-state.txt` shows which functions are open ("A matcher's worktree").
 - `uv run python -m bodecomp.overnight finish`: runs the gate of `AGENTS.md` ("Every task") and `bodecomp.ledger --check`, prints `gate: pass` or the failing command, marks the pull request ready when the gate passes, prints its URL, and marks the run as ended. The checkout must be on the run branch, with no changed and no untracked file, and `HEAD` must be the head of the pull request, so commit and push the run branch first. Otherwise it prints `gate: fail` with the difference, runs no gate and does not mark the pull request ready. After a repair, the lead commits, pushes and runs `finish` again. It keeps the first end time and records the new gate result. On an ended run, `status` shows the clock at the end and the gate result, and logs no row.
 
 Only the user starts a new run after a run has ended, and the lead does none of these steps, so the journal is kept. The user copies what is needed from `build/overnight/journal.md`, removes the night worktrees with `git worktree remove`, deletes `build/overnight/`, then runs `preflight` and `start` again. `start` and `status` print these steps when `run.json` holds an ended run or cannot be read.
@@ -180,7 +206,7 @@ The lead writes `build/overnight/journal.md`: one line per batch (functions give
 
 ### The loop
 
-1. `preflight`. When it fails, fix only what this section lets you fix (start the server with `tools/ghidra-mcp-headless.sh`), and run it once more. When it still fails, run `finish` and stop.
+1. `preflight`. When it fails, run it once more. When it still fails, run `finish` and stop.
 2. `start <limit>`, with the limit that the prompt gives, such as `8h`.
 3. Run `status` and print its output in full. When it prints `wrap up` or `remaining: 0m`, go to step 4. Otherwise run one batch, as the rules below say, and repeat step 3.
 4. Run `finish` and print its output in full. Put the journal in the body of the pull request.
@@ -189,14 +215,14 @@ The lead writes `build/overnight/journal.md`: one line per batch (functions give
 
 1. **Run branch.** `match/night-<YYYY-MM-DD>`, made from `main` by `start`, with a suffix `-2`, `-3` and so on when a branch of that name exists here or on `origin`. The name differs from `<type>/<issue>-<slug>`, because a night has no single issue (ADR-0023).
 2. **Batch.** As "Matching" says, with two differences. The worktree branches from the run branch, by the recipe of "A matcher's worktree". Never use `isolation: worktree`, which starts from the default branch and has no links to the ignored inputs. The merge goes into the run branch, with a merge commit. One matcher works at a time.
-3. **Gate after each merge.** `bodecomp.match --check` with every claimed function `matched` or parked, `pytest`, `ruff check`, `findings check` and `ledger --check`. Do not run `match` and `pytest` at the same time. The run records no names, so `sync check` and `names check` are not part of it.
+3. **Gate after each merge.** `bodecomp.match --check` with every claimed function `matched` or parked, `pytest`, `ruff check`, `findings check` and `ledger --check`. Do not run `match` and `pytest` at the same time. The run records no names, so `names check` is not part of it.
 4. **A failed gate.** The lead makes one repair attempt. When the gate still fails, reset the run branch to the commit before the merge of that batch (`git merge --abort`, or `git reset --hard` on the run branch only). Tag the batch branch `archive/<run branch without match/>-<n>`, such as `archive/night-2026-11-25-2-3` for batch 3 of the run branch `match/night-2026-11-25-2`, so two runs of one day cannot share a tag, write a journal line and take the next batch. Three batches in a row that are not merged, after a failed gate, with no verdict (rule 12) or after a blocked action ("No question stops the run"), end the run with `finish`. A merged batch starts the count again.
 5. **Reviewer findings.** When the reviewer fails a function, the lead removes its claim or parks it, and the batch merges without it. The lead does not argue with the reviewer.
 6. **Push.** `git push -u origin <run branch>` after each merged batch. After the first push, `gh pr create --draft` with the title `match: night run <date>`. `finish` marks it ready. The user merges it (ADR-0023, D1).
 7. **Results row.** After each merge the lead adds the row to the batch table of `docs/m4-results.md`, as "Matching" says.
 8. **Findings.** The lead writes the `docs/FINDINGS.md` entries from the matcher and reviewer reports into the run branch (ADR-0020).
 9. **Batch size.** As "Matching" says when the run starts.
-10. **The server.** When `status` shows that the server does not answer, start it with `tools/ghidra-mcp-headless.sh`, wait for `check_connection`, and write a journal line. After two failed starts, end the run with `finish`.
+10. **hemo.** When `status` prints `hemo: fail`, write a journal line with the reason, wait a minute and run `status` again. When it prints `hemo: fail` a second time, end the run with `finish`.
 11. **The matcher's state file.** Read the matcher's `build/batch-state.txt` when the matcher is cut off, and before you remove its worktree, as "A matcher's worktree" says. When a matcher is cut off, keep its worktree and give the open functions to one new matcher there, as that section says. When that second matcher is also cut off, start no third one. Park each open function that has a source as `unclassified`, and merge the batch without the other open functions. Write a `USER:` line that lists the open functions with no source, and leave them out of the later batches of the run.
 12. **No verdict.** A `reviewer` that stops at its `maxTurns` returns no report. Do not merge a batch without a verdict. Start one new `reviewer`. When it also gives no verdict, leave the batch unmerged and write a journal line. It counts toward the three batches of rule 4. Take the next batch unless that rule ends the run.
 13. **Waiting.** While a matcher or a reviewer works, wait in steps of at most 10 minutes, and run `status` after each step. A step is one `REPL` call that sleeps and then runs `status`, such as ``await sleep(540000); (await $`uv run python -m bodecomp.overnight status`.nothrow()).output``, followed by `Poll`. `Poll` then returns when that call ends or when the subagent ends, whichever comes first. A `Poll` with no such call running is not a step: it has no time limit and waits for the next event. In the rehearsal of 2026-12-01 (run C), such a `Poll` waited 10.5 minutes, ended only because a user message arrived, and the first `status` came at 19 minutes. `status` prints the stall line only when the lead runs it, so a lead that only waits never sees it. When it prints `stalled`, stop the subagent. For a matcher, do what the line says. For a reviewer, rule 12 applies.
@@ -260,23 +286,23 @@ A match from `generate` proves the bytes, not that the source is plausible, and 
 
 ## Matched names
 
-A function whose C++ compiles to its original bytes takes the `matched` tier (ADR-0011). Matchers do not write `config/symbols.txt`. A function whose source uses placeholder names (`S_00018390::fn_00018390`) keeps its `auto` name, and only `config/functions.csv` records its match (ADR-0011). The lead records a match only after its function has passed the full gate on `main`, with `uv run python -m bodecomp.names set 0xADDRESS NAME src/PATH.cpp`, where NAME is the VC71 decorated name, or the plain name of a C function. The tool sets the tier from the `src/` evidence. It refuses a source file that does not exist, and an address that `config/functions.csv` does not list as `matched` from that same file. It replaces an `auto`, `gc` or `string` name, and appends ` was:OLDNAME` to the evidence when the old name was not `auto`. `names check` also checks matched entries, including that each source file exists and that `config/functions.csv` still lists the function as `matched` from it. Then run `sync apply` and `sync check` as for string names.
+A function whose C++ compiles to its original bytes takes the `matched` tier (ADR-0011). Matchers do not write `config/symbols.txt`. A function whose source uses placeholder names (`S_00018390::fn_00018390`) keeps its `auto` name, and only `config/functions.csv` records its match (ADR-0011). The lead records a match only after its function has passed the full gate on `main`, with `uv run python -m bodecomp.names set 0xADDRESS NAME src/PATH.cpp`, where NAME is the VC71 decorated name, or the plain name of a C function. The tool sets the tier from the `src/` evidence. It refuses a source file that does not exist, and an address that `config/functions.csv` does not list as `matched` from that same file. It replaces an `auto`, `gc` or `string` name, and appends ` was:OLDNAME` to the evidence when the old name was not `auto`. `names check` also checks matched entries, including that each source file exists and that `config/functions.csv` still lists the function as `matched` from it.
 
 ## Answering common questions
 
-Read-only tools, as named in ghidra-mcp 7.0.0. Confirm a name with `check_tools` if a call fails.
+Commands of hemo, in the shell or as `mcp__hemo__` tools. The skill `hemo` has the full table and says how to read the answers.
 
-- Who references an address: `get_xrefs_to`.
-- What an address calls or reads: `get_xrefs_from`.
-- A function's code: `disassemble_function` for the instructions, `force_decompile` for C.
-- Code outside functions: `find_code_gaps`.
-- Strings: `search_strings`, or `list_strings` with a filter. `search_byte_patterns` finds bytes Ghidra has not defined as strings; a hit is preliminary until its references are checked.
+- Who references an address: `hemo refs AT`.
+- What an instruction refers to: `hemo refs AT --from`. What a function calls and reads: `hemo func AT`.
+- A function's code: `hemo dis AT` for the instructions, `hemo dec AT` for C.
+- Code outside functions: `hemo funcs --gaps`.
+- Strings: `hemo strings TEXT` and `hemo strings TEXT --by-func`. `hemo find bytes` finds bytes that are not marked as strings; a hit is preliminary until its references are checked.
 
 ## End of a batch
 
 1. `uv run pytest -q`.
 2. `uv run python -m bodecomp.ledger`, then `uv run python -m bodecomp.findings check`.
-3. Add or update FINDINGS entries from the agents' reports. The Verification section of the pull request gives the command output or the Ghidra reference that shows the state of the batch.
+3. Add or update FINDINGS entries from the agents' reports. The Verification section of the pull request gives the command output or the hemo command that shows the state of the batch.
 
 At the end of a plan, also set every unfinished `active` finding back to `open`. Record a decision as an ADR when it is settled (ADR-0014).
 
@@ -285,5 +311,5 @@ At the end of a plan, also set every unfinished `active` finding back to `open`.
 1. Take the last-seen SHA from the newest entry of `docs/gc-donor-watch.md`.
 2. `gh api 'repos/daftblazer/bustin-out-decomp/commits?per_page=100'` and stop at that SHA. If nothing is newer, say so and change nothing.
 3. `gh api repos/daftblazer/bustin-out-decomp/compare/<last>...<newest>` lists the changed files. Read the non-`src/` changes that matter: `docs/`, `include/`, `config/G4ME69/symbols.txt` and `splits.txt`, `tools/`, `configure.py`, the README progress.
-4. Append one dated entry to `docs/gc-donor-watch.md`: the new last-seen SHA, the commit count, the subsystems touched, the progress number, and what could transfer to the Xbox side. Anything about the Xbox binary is preliminary unless checked through ghidra-mcp. A transferable fact also gets a FINDINGS entry.
+4. Append one dated entry to `docs/gc-donor-watch.md`: the new last-seen SHA, the commit count, the subsystems touched, the progress number, and what could transfer to the Xbox side. Anything about the Xbox binary is preliminary unless checked through hemo. A transferable fact also gets a FINDINGS entry.
 5. Commit only that file (and FINDINGS if changed).

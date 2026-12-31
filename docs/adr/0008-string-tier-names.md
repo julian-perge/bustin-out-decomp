@@ -1,6 +1,6 @@
 # ADR-0008: String-tier names are recorded in text first, with string addresses as evidence
 
-- **Status:** Accepted
+- **Status:** Accepted. The steps with `sync` are gone, see [ADR-0026](0026-hemo-in-the-place-of-ghidra.md)
 - **Date:** 2026-10-11
 
 ## Context

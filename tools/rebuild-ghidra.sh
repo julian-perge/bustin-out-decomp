@@ -28,9 +28,16 @@ grep -q 'Using Loader: Xbox Executable Format' "$ROOT/build/ghidra-import.log" |
 # symbols.txt lists the ones created since. Creating every listed start that the
 # import missed gives the rebuilt project the same functions as the old one.
 (cd "$ROOT" && uv run python -m bodecomp.gaps starts)
-"$ROOT/tools/create-functions.sh" "$ROOT/build/target/starts.txt" starts
-if [ -s "$ROOT/build/create-functions-rejected.txt" ]; then
-  echo "Some functions in symbols.txt could not be created; see build/create-functions-rejected.txt." >&2
+LOG="$ROOT/build/ghidra-create-functions.log"
+REJECTED="$ROOT/build/ghidra-create-functions-rejected.txt"
+rm -f "$REJECTED"
+"$GHIDRA_HOME/support/analyzeHeadless" "$ROOT/ghidra" BustinOut \
+  -process default.xbe -noanalysis \
+  -scriptPath "$ROOT/tools/ghidra_scripts" \
+  -postScript CreateFunctions.java "$ROOT/build/target/starts.txt" "$REJECTED" starts \
+  > "$LOG" 2>&1 || true
+if ! grep -q 'functions created' "$LOG" || [ -s "$REJECTED" ]; then
+  echo "Some functions in symbols.txt could not be created; see $REJECTED and $LOG." >&2
   exit 1
 fi
 echo "Rebuilt ghidra/BustinOut. Next: start the server, open default.xbe, then run"

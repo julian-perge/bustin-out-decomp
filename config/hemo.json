@@ -1,0 +1,5 @@
+{
+  "game": "orig/default.xbe",
+  "symbols": "config/symbols.txt",
+  "tables": "config/hemo"
+}

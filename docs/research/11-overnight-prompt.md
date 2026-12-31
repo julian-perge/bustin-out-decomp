@@ -1,8 +1,8 @@
 # Draft of the overnight prompt
 
-Two drafts. Prompt A is for the repo after the tasks of [10-overnight-design.md](10-overnight-design.md), section 5, rows 1 to 4. Prompt B needs no change to the repo and has known gaps. Prompt A ran in the rehearsals of 2026-11-25 and 2026-12-01. Prompt B was not run.
+Two drafts. Prompt A is for the repo after the tasks of [10-overnight-design.md](10-overnight-design.md), section 5, rows 1 to 4. Prompt B needs no change to the repo and has known gaps. Prompt A ran in the rehearsals of 2026-11-25 and 2026-12-01, with the ghidra-mcp server in the place of hemo ([ADR-0026](../adr/0026-hemo-in-the-place-of-ghidra.md)). Prompt B was not run. It describes the repo of 2026-11-24 and still names the server, so do not use it.
 
-Each block below is the condition of one `/goal` command, without the word `/goal`. `/goal` starts the first turn with the condition as the instruction, so no second prompt is needed ([09-claude-code.md](09-claude-code.md), section 2). The limit for a condition is 4,000 characters. Prompt A has 2612 and prompt B has 3770 (Computed).
+Each block below is the condition of one `/goal` command, without the word `/goal`. `/goal` starts the first turn with the condition as the instruction, so no second prompt is needed ([09-claude-code.md](09-claude-code.md), section 2). The limit for a condition is 4,000 characters. Prompt A has 2456 and prompt B has 3770 (Computed).
 
 ## How to start
 
@@ -12,7 +12,7 @@ Each block below is the condition of one `/goal` command, without the word `/goa
 
 Then type `/goal ` by hand, paste the condition after it and press Enter. A pasted block that starts with the word `/goal` is sent as plain text and sets no goal. The rehearsals of 2026-11-25 and 2026-12-01 ran that way until the goal was set by hand in the second run of 2026-12-01. The `/goal active` indicator shows that the goal is set, and `/goal` alone prints the condition. After a stop, `claude --continue` with the same options restores the goal but starts no turn, so type `continue`. For prompt B, leave out `--settings`: the file does not exist yet. For another length, change only `8h` in step 2 of prompt A. In prompt B, change `8 hours`, `480` and `410` (410 is 85 percent of 480).
 
-Before the night: the Ghidra project must be fresh. On 2026-11-24 the session hook prints "function starts changed, run tools/rebuild-ghidra.sh" and "ghidra-mcp: down". With that state both prompts stop in their first check, which is the intended result.
+Before the night: the session hook must print "hemo: ready". With "hemo: not ready", prompt A stops in its first check, which is the intended result.
 
 ## Why the prompt is written this way
 
@@ -26,7 +26,7 @@ Before the night: the Ghidra project must be fresh. On 2026-11-24 the session ho
 | "Do not try the same action in another form" | Three blocks in a row stop an interactive auto-mode session | 09, section 3 |
 | Rules by reference to `docs/WORKFLOW.md` | The lead can read a file again after a compaction. A long prompt is summarized | 09, section 5 |
 | "Read it again after each compaction" | `AGENTS.md` is loaded again from disk, and other files are not | 09, section 5 |
-| Stop rules with numbers (three batches, two starts) | A run with no stop rule repeats a broken step all night | 03, section 8 (dx-ball has none) |
+| Stop rules with numbers (three batches, two failures of hemo) | A run with no stop rule repeats a broken step all night | 03, section 8 (dx-ball has none) |
 
 ## Prompt A (after R1 to R9 are built)
 
@@ -35,16 +35,16 @@ Before the night: the Ghidra project must be fresh. On 2026-11-24 the session ho
     Nobody will answer a question or grant a permission during this run. Never end a turn with a question. For a choice that the documents do not decide, take the option that changes less and write a "GUESS:" line in build/overnight/journal.md. For a thing that only the user can do, write a "USER:" line there and continue with other work.
 
     Steps:
-    1. Run "uv run python -m bodecomp.overnight preflight". If it prints "preflight: fail", fix only what docs/WORKFLOW.md lets you fix (start the ghidra-mcp server), run it once more, and if it still fails run "uv run python -m bodecomp.overnight finish" and stop.
+    1. Run "uv run python -m bodecomp.overnight preflight". If it prints "preflight: fail", run it once more, and if it still fails run "uv run python -m bodecomp.overnight finish" and stop.
     2. Run "uv run python -m bodecomp.overnight start 8h".
     3. Repeat: run "uv run python -m bodecomp.overnight status" and print its output in full. If it prints "wrap up" or "remaining: 0m", go to step 4. Otherwise run one matcher batch as the section says: candidates, worktree from the run branch, one matcher, one reviewer, gate, merge into the run branch, push, journal line.
     4. Run "uv run python -m bodecomp.overnight finish" and print its output in full. Put the journal in the body of the pull request.
 
-    Standing permissions for this run, which I grant now for every batch: create and remove git worktrees next to this checkout, commit, merge batch branches into the run branch match/night-<date> with a merge commit, push that run branch to origin, open one draft pull request for it, open issues labeled needs-triage, start tools/ghidra-mcp-headless.sh, and reset the run branch to the commit before a batch whose gate failed.
+    Standing permissions for this run, which I grant now for every batch: create and remove git worktrees next to this checkout, commit, merge batch branches into the run branch match/night-<date> with a merge commit, push that run branch to origin, open one draft pull request for it, open issues labeled needs-triage, and reset the run branch to the commit before a batch whose gate failed.
 
-    Not permitted in this run: a push to main, a merge of the pull request, a force push, tools/rebuild-ghidra.sh, tools/delink.sh, tools/create-functions.sh, a write to the Ghidra project, names set, sync apply, a change to an issue's state label, more than one matcher at a time, and a change to any file that the section does not name.
+    Not permitted in this run: a push to main, a merge of the pull request, a force push, tools/delink.sh, tools/create-functions.sh, hemo export, names set, a change to an issue's state label, more than one matcher at a time, and a change to any file that the section does not name.
 
-    This goal is met when the conversation shows, after the last batch, the full output of "uv run python -m bodecomp.overnight finish" with the line "gate: pass" or "gate: fail" and the URL of the pull request. It is not met before the newest output of "uv run python -m bodecomp.overnight status" shows "wrap up" or "remaining: 0m", unless preflight failed twice, three batches in a row were not merged, or the server failed to start twice. In each of those three cases the goal is met when the output of finish is shown with the reason.
+    This goal is met when the conversation shows, after the last batch, the full output of "uv run python -m bodecomp.overnight finish" with the line "gate: pass" or "gate: fail" and the URL of the pull request. It is not met before the newest output of "uv run python -m bodecomp.overnight status" shows "wrap up" or "remaining: 0m", unless preflight failed twice, three batches in a row were not merged, or status printed "hemo: fail" twice in a row. In each of those three cases the goal is met when the output of finish is shown with the reason.
 
 ## Prompt B (works with the repo as it is today)
 

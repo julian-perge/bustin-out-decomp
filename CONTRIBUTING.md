@@ -16,7 +16,7 @@ You do not need an AI agent to contribute. The agents in `.claude/agents/` follo
 
 ## Setup on another machine
 
-The full setup (Ghidra, the XBE loader, ghidra-mcp, the delinker and wibo) is not documented for another machine yet. It is the subject of a later milestone. Until then, a contributor without that setup can still read the sources and propose changes, but cannot run every check.
+The full setup needs hemo, the program that reads the original code ([docs/WORKFLOW.md](docs/WORKFLOW.md), "hemo"). It is not public yet. wibo is not documented for another machine yet either. Until then, a contributor without that setup can still read the sources and propose changes, but cannot run every check.
 
 ## Find and claim work
 

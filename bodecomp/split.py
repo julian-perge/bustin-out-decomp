@@ -22,7 +22,8 @@ def partition(text_start: int, text_end: int, starts: list[int]) -> list[Unit]:
 
 
 def write_units(path: Path, units: list[Unit]) -> None:
-    path.write_text("".join(f"{u.start:08X} {u.end:08X}\n" for u in units))
+    text = "".join(f"{u.start:08X} {u.end:08X}\n" for u in units)
+    path.write_text(text, newline="\n")
 
 
 def read_units(path: Path) -> list[Unit]:

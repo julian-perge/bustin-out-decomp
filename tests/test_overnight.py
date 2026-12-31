@@ -9,8 +9,6 @@ import pytest
 
 from bodecomp import overnight
 from bodecomp.overnight import GATE, LEDGER_CHECK, STALLED, Machine, main
-from bodecomp.symbols import Entry, write_symbols
-from bodecomp.sync import write_stamp
 
 T0 = datetime(2026, 11, 25, 22, 0, tzinfo=UTC)
 HEADER = "address,status,source,score,detail\n"
@@ -99,8 +97,10 @@ class Fakes:
         raise AssertionError(f"unexpected command {cmd}")
 
 
-def machine(root: Path, clock: Clock, fakes: Fakes, up: bool = True) -> Machine:
-    return Machine(root=root, run=fakes, now=clock, server_up=lambda: up)
+def machine(
+    root: Path, clock: Clock, fakes: Fakes, hemo_problem: str | None = None
+) -> Machine:
+    return Machine(root=root, run=fakes, now=clock, hemo_problem=lambda: hemo_problem)
 
 
 def run_cli(capsys, m: Machine, *argv: str) -> tuple[int, str]:
@@ -222,7 +222,7 @@ def test_status_counts_merged_batches_and_new_matches(repo, capsys):
     assert "batches merged: 1" in out
     assert "since start: 4 matched, 1 parked" in out
     assert "minutes since last commit or journal line: 4" in out
-    assert "ghidra-mcp: up" in out
+    assert "hemo: ok" in out
 
 
 def commit_on(repo, branch, name, minutes):
@@ -278,11 +278,7 @@ def ready(repo, monkeypatch):
     )
     for path in overnight.INPUTS:
         (repo / path).mkdir(parents=True, exist_ok=True)
-    (repo / "ghidra").mkdir()
-    symbols = [Entry(0x11000, "function", 20, "CreateThread", "sdk", "xbe-loader")]
-    write_symbols(repo / "config/symbols.txt", symbols)
-    write_stamp(repo / "config/symbols.txt", repo / "ghidra/.sync-stamp")
-    (repo / ".gitignore").write_text("/build/\n/orig/\n/ghidra/\n/tools/\n")
+    (repo / ".gitignore").write_text("/build/\n/orig/\n/tools/\n")
     git(repo, "add", ".")
     git(repo, "commit", "-q", "-m", "inputs", when=T0 - timedelta(days=1))
     git(repo, "push", "-q", "origin", "main")
@@ -335,16 +331,14 @@ def test_preflight_fails_when_gh_fails(ready, capsys):
 def test_preflight_names_each_other_failing_check(ready, capsys):
     (ready / "orig/default.xbe").write_bytes(b"other")
     (ready / "build/strings.tsv").rmdir()
-    (ready / "ghidra/.sync-stamp").unlink()
     fakes = Fakes(ready)
     fakes.answers[GATE[1]] = (1, "E501", "")
-    m = machine(ready, Clock(T0), fakes, up=False)
+    m = machine(ready, Clock(T0), fakes, hemo_problem="hemo not found")
     code, out = run_cli(capsys, m, "preflight")
     assert code == 1
     assert "xbe hash: fail (orig/default.xbe has SHA-256" in out
     assert "ignored inputs: fail (missing build/strings.tsv)" in out
-    assert "ghidra project: fail (ghidra project: no sync stamp" in out
-    assert "ghidra-mcp: fail" in out
+    assert "hemo: fail (hemo not found)" in out
     assert "gate: fail (uv run ruff check .)" in out
 
 
@@ -518,8 +512,14 @@ def test_shell_keeps_stdout_and_stderr_apart_and_times_out(tmp_path, monkeypatch
     assert "timed out" in err
 
 
-def test_a_url_with_no_scheme_is_no_answer():
-    assert overnight.answers("127.0.0.1:1") is False
+def test_a_wrong_hemo_variable_is_no_answer(repo, monkeypatch, capsys):
+    monkeypatch.setenv("HEMO", "/no/such/hemo")
+    assert main(["--root", str(repo), "start", "8h"]) == 0
+    capsys.readouterr()
+    assert main(["--root", str(repo), "status"]) == 0
+    assert "hemo: fail (hemo not found. Tried HEMO=/no/such/hemo" in (
+        capsys.readouterr().out
+    )
 
 
 def test_start_adds_a_suffix_when_the_run_branch_exists_only_on_origin(
@@ -580,3 +580,12 @@ def test_shell_turns_off_the_git_credential_prompt(tmp_path, monkeypatch):
     monkeypatch.setenv("GIT_TERMINAL_PROMPT", "1")
     run = overnight.shell(tmp_path)
     assert run(["sh", "-c", "echo $GIT_TERMINAL_PROMPT"]) == (0, "0\n", "")
+
+
+def test_status_says_why_hemo_cannot_answer(repo, capsys):
+    clock, fakes = Clock(T0), Fakes(repo)
+    m = machine(repo, clock, fakes, hemo_problem="cannot read the game file")
+    assert run_cli(capsys, m, "start", "8h")[0] == 0
+    assert "hemo: fail (cannot read the game file)" in status_at(capsys, m, clock, 5)
+    row = (repo / "build/overnight/log.tsv").read_text().splitlines()[-1]
+    assert row.split("\t")[-1] == "fail"

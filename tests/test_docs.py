@@ -267,7 +267,7 @@ def test_matcher_looks_for_the_same_statements_before_a_scheduling_park():
     line = matcher_bullet("F-0094")
     assert "`scheduling`" in line
     assert "inline helper of a base class" in line
-    assert "look in Ghidra" in line
+    assert "look with hemo" in line
 
 
 def test_matcher_defines_a_callee_in_place_of_throw():

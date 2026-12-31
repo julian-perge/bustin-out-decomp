@@ -7,7 +7,6 @@ set -uo pipefail
 
 TOOLS=$(cd "$(dirname "$0")/.." && pwd)
 ROOT=${CLAUDE_PROJECT_DIR:-$TOOLS}
-URL=${GHIDRA_MCP_URL:-http://127.0.0.1:8089}
 
 # macOS has no timeout command, so the limit applies only where the command exists.
 LIMIT=()
@@ -86,19 +85,17 @@ if [ -f "$ROOT/build/overnight/run.json" ]; then
     --root "$ROOT" hook-line) 2>/dev/null
 fi
 
-if curl -s -m 2 -o /dev/null "$URL/check_connection"; then
-  echo "ghidra-mcp: up at $URL"
+# hemo has no server and no project, so it is ready when it can read the game and the
+# names (ADR-0026).
+if info=$(cd "$ROOT" && "${LIMIT[@]+"${LIMIT[@]}"}" "${HEMO:-hemo}" info 2>&1); then
+  echo "hemo: ready, version $(printf '%s\n' "$info" | sed -n 's/^hemo  *//p')"
 else
-  echo "ghidra-mcp: down (start it with tools/ghidra-mcp-headless.sh)"
+  echo "hemo: not ready ($(printf '%s\n' "$info" | tail -n 1 | cut -c1-160))"
 fi
-
-# The stamp line reads files only, so it does not need the server (ADR-0021).
-(cd "$TOOLS" && uv run --quiet python -m bodecomp.sync freshness --root "$ROOT") \
-  || echo "ghidra project: unavailable (sync freshness failed)"
 
 if command -v pgrep >/dev/null 2>&1; then
   running=""
-  for entry in "ghidra-mcp server:GhidraMCPHeadlessServer" "analyzeHeadless:analyzeHeadless" "delink:tools/delink.sh"; do
+  for entry in "delink:tools/delink.sh" "new functions:tools/create-functions.sh"; do
     pid=$(pgrep -f "${entry#*:}" 2>/dev/null | head -n 1)
     if [ -n "$pid" ]; then
       running="${running:+$running, }${entry%%:*} (pid $pid)"
