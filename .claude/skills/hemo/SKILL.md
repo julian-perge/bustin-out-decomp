@@ -30,7 +30,7 @@ AT is `0x` and hex digits, or a name. Several AT in one call are faster than man
 | Every place with an instruction or some bytes | `hemo find ins call "+ 0x1b8]"`, `hemo find bytes 558BEC` |
 | Which game, which names file, which section | `hemo info` |
 
-`hemo COMMAND --help` has all options and an example. `hemo --help` lists the commands of the installed version. Two are only there when it lists them: `hemo check` says what is wrong in `symbols.txt` after an edit, and `hemo export DIR` writes the files for the match tools. `export` replaces files, so leave it to the lead.
+`hemo COMMAND --help` has all options and an example. After an edit of `symbols.txt`, `hemo check` says what is wrong in it, with the line. `hemo export DIR` writes the files for the match tools. It replaces files, so leave it to the lead.
 
 ## Shell or MCP
 
@@ -48,7 +48,7 @@ $ hemo dec 0x000974E5
 - **Look at the first line.** An address inside a function gives the whole function, and the line says `with ... in it`. It also has the number of lines, so save a long answer to a file and read the part that counts.
 - **Not every caller calls.** `0x000FD570(data)` only has the number of the address in it. It can hold a pointer to the function, or a size or a flag that happens to be the same number, such as `PUSH 0x200000`. Look at the instruction with `hemo dis PLACE --around 3` before calling it a use.
 - **`no callers` counts functions only.** A vtable or a table can still hold the address. `hemo refs AT` shows it as `data  -`, and `hemo mem PLACE` shows the table.
-- **In `refs`, each line is a place, a kind and the function that holds it.** Kinds are `call`, `jump`, `read`, `write`, `data` and more. One function can stand there several times.
+- **In `refs`, each line is a place, a kind and the function that holds it.** Kinds are `call`, `jump`, `read`, `write`, `data` and more. One function can stand there several times. `; number` at the end of a line means that the instruction only has the address as a number. For an address in `.data` or `.rdata` that is nearly always a use, such as `MOV ECX,0x310b98` before a call. For a round number or an address of code it is often a size or a flag, so look at the instruction.
 - **In `func`, `signature unknown` is the normal case.** Take the parameters from the C of `dec` and check them: `RET 0x8` means 8 bytes of arguments on the stack, and a plain `RET` means none or that the caller removes them.
 - **A cut list ends with** `... 152 more, use --limit 154`. Ask again with that number, or with `--limit 0` for all. To count, use this line and do not count by hand. `dec` and `dis` are never cut in the shell. Over MCP every answer stops at 40,000 bytes and says how to get the rest.
 - **`find ins` looks for a part of the text.** `find ins push 0x200000` also finds `PUSH 0x2000000`. Capital letters and spaces do not matter, but numbers have no leading zeros there: `0x2e6e38`, not `0x002E6E38`.
@@ -63,7 +63,7 @@ $ hemo dec 0x000974E5
 | 2 | the request is wrong | repair what the message names, see `hemo COMMAND --help` |
 | 3, 101 | hemo failed or crashed | ask for each address alone, then use another view: `dis` for `dec`, `mem` for `dis` |
 
-Errors go to stderr, so do not throw stderr away. A line there about `HEMO_FACTS` says that hemo takes its facts from a folder, for a test. Leave the variable as it is. The names come from that folder too, so an edit of `symbols.txt` does not show then. **`no function has this address in it` is a result, not a failure:** report that no function is there. When the message says that code is there, or to see what it is, use `hemo dis AT --len 32`. `; not known as code` behind an instruction means that nothing leads there, so it can be data or filling.
+Errors go to stderr, so do not throw stderr away. **`no function has this address in it` is a result, not a failure:** report that no function is there. When the message says that code is there, or to see what it is, use `hemo dis AT --len 32`. `; not known as code` behind an instruction means that nothing leads there, so it can be data or filling.
 
 ## The project
 
@@ -81,9 +81,11 @@ Errors go to stderr, so do not throw stderr away. A line there about `HEMO_FACTS
 
 The C and the instructions have Ghidra's form. Compare with an old Ghidra text by address, not by prefix:
 
-- **`DAT_X`, `LAB_X` and a plain number `0xX` are the same address.** The form only says what is known about it: data, code or nothing. In functions with exception handling, the handler stub in `puStack_8 = &DAT_X` can be `LAB_X` or a number in one of the two.
+- **`DAT_X`, `LAB_X` and a plain number `0xX` are the same address.** The form only says what is known about it: data, code or nothing. In functions with exception handling, the handler stub in `puStack_8 = &DAT_X` can be `LAB_X` or a number in one of the two, and the variable that holds it can have another type.
 - **Code outside functions** stands in `dis --len`, `find` and `refs`, with `in no function` or `-` in place of a name. It is mostly handlers and stubs. hemo can know more of it than an old Ghidra project.
-- **A number that is also an address** is not always listed by `refs`. `hemo refs 0x100000` has no line, although four instructions push that number. When a use seems to be missing, look for the number itself: `hemo find ins push 0x100000`, then `mov`, `cmp` or `lea`.
+- **`refs` has more lines than Ghidra.** Ghidra looked for plain numbers (`; number`) in a small part of the code only, and hemo does so everywhere. So a list of callers with `(data)` can be longer too.
+- **A number that points into the middle of an instruction** is not listed. `hemo refs 0x100000` has no line, although four instructions push that number. Look for the number itself: `hemo find ins push 0x100000`, then `mov`, `cmp` or `lea`.
+- **A few functions are longer than in Ghidra**, which cut their bodies short. 0x00012F80 has 74 bytes here and 1 byte there. `symbols.txt` can still have the old size, and `hemo check` names these rows.
 
 ## Evidence
 
@@ -100,4 +102,4 @@ The C and the instructions have Ghidra's form. Compare with an old Ghidra text b
 - The same call on the same files gives the same answer. Change the call before asking again.
 - A cut answer is incomplete. Get the rest before drawing a conclusion.
 - When a permission is denied, do not reach the same thing in another way. Do the rest and say what was denied.
-- The last message holds the answers themselves, not a note that they come. Mark each question as answered, partly answered or open.
+- After the last lookup, write the answers at once, in that same message. A message that only says "writing up the answers now" ends the work, and nobody gets them. Mark each question as answered, partly answered or open.
