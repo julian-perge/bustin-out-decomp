@@ -1,7 +1,7 @@
 # ADR-0026: hemo takes the place of Ghidra and ghidra-mcp
 
 - **Status:** Proposed. The merge of the branch `feat/hemolysis` accepts it
-- **Date:** 2026-12-30
+- **Date:** 2026-12-31
 - **Amends:** [ADR-0002](0002-text-is-the-source-of-truth.md) (no project is rebuilt from the text), [ADR-0003](0003-ghidra-mcp-first-one-writer.md) (hemo first, and no lock), [ADR-0008](0008-string-tier-names.md) (no `sync` after a name), [ADR-0014](0014-agent-skills-workflow-replaces-superpowers.md) (the permissions that are approved in advance), [ADR-0021](0021-generated-session-state-and-ghidra-freshness.md) points 2, 5, 6, 8, 9 and 10, [ADR-0023](0023-unattended-run.md) (the pre-flight check)
 - **Supersedes:** [ADR-0022](0022-function-hash-covers-function-starts.md)
 
@@ -24,21 +24,31 @@ Every question about the original code went through a Ghidra project of 21,741 f
 5. **The session hook and `overnight preflight` run `hemo info`.** That replaces the check of the server and the freshness of the project.
 6. **The project permissions approve the read-only tools of hemo in advance.** `export` is not one of them.
 
-## What was checked, and what the merge waits for
+## What was checked
 
-Checked on 2026-12-30 on Windows, with hemo reading the facts that Ghidra gave for this game (its test variable `HEMO_FACTS`):
+Checked on 2026-12-31 on Windows. hemo had only `default.xbe`, `config/symbols.txt` and the tables of `config/hemo/`, and no file that Ghidra made:
 
-- From an empty `build/`, `relocs.tsv`, `symbols.tsv`, `strings.tsv` and all 19,804 units have the bytes of those made with Ghidra. The re-link has 0 mismatched bytes, `match --check` gives 4,692 matched and 195 parked, and `trivial generate` writes the same files as on `main`.
-- `tools/create-functions.sh` ran on the 24 candidates of today's `config/symbols.txt`, without `HEMO_FACTS`. It rejects the 11 that a function reaches by a jump, 0x000C3BF0 and 0x001C5D50, and no existing row changes. The other 11 are complete functions (F-0026).
-- Two trials each took one half of the 18,403 functions with an automatic name out of `config/symbols.txt`. Of the 17,903 that were candidates, `gaps create` gave 17,413 starts back, 131 of them with another size than today, for example a thunk whose body now holds a rejected target. It rejected 488 that another function reaches by a jump and nothing calls, 0x00105D50 with good reason (F-0277), and 0x001F1030, which stands behind a byte table. It also made 10 starts at a return that a missing function jumps to, because that function was new too. This ran without `HEMO_FACTS`.
-- One matcher session with hemo matched 0x00023EB0 in a copy of the repo that did not hold the answer.
+- The whole way from an empty `build/` works: `split`, `tools/delink.sh`, `tools/export-strings.sh`, `relink`, `match --check` and `names check`. The re-link has 0 mismatched bytes, 0 unresolved names and 0 unit problems. `match --check` gives 4,692 matched, 0 nonmatching and 195 parked, and `trivial generate` writes the same files as with the units of Ghidra.
+- The files in `build/` are not those of Ghidra byte for byte. Of its 129,370 relocations 128,824 are equal, of its 89,176 symbols 87,831, and of its 3,560 string rows 3,555. 2,437 of the 19,804 units are other files, most of them only because of a label name. hemolysis lists each difference with its reason in `docs/differences.tsv`, in the set `export`.
+- `tools/create-functions.sh` ran on the 24 candidates of today's `config/symbols.txt`. It rejects the 11 that a function reaches by a jump, 0x000C3BF0 and 0x001C5D50, and no existing row changes. The other 11 are complete functions (F-0026).
+- Two trials each took one half of the 18,403 functions with an automatic name out of `config/symbols.txt`. Of the 17,903 that were candidates, `gaps create` gave 17,469 starts back, 119 of them with another size than today, for example a thunk whose body now holds a rejected target. It rejected 433 that another function reaches by a jump and nothing calls, and 0x00105D50 with good reason (F-0277). It also made 10 starts at a return that a missing function jumps to, because that function was new too.
 - No Java process started in any of these runs.
 
-Open: with its own facts, the hemo of today refuses `hemo export`, because it does not find the data and the strings yet. `tools/delink.sh` and `tools/export-strings.sh` then stop and keep the old files. The merge waits for a hemo that passes the first check without `HEMO_FACTS`.
+Checked on 2026-12-30, with a hemo that read the facts of Ghidra through its test variable `HEMO_FACTS`:
+
+- `relocs.tsv`, `symbols.tsv`, `strings.tsv` and all 19,804 units have the bytes of those made with Ghidra. So the differences above come from the facts and not from the export.
+- One matcher session with hemo matched 0x00023EB0 in a copy of the repo that did not hold the answer.
+
+## The branch can be taken in two steps
+
+1. **hemo beside Ghidra:** all commits before "chore: remove the Ghidra server, the rebuild and the sync". The agents and the scripts ask hemo. The server, the rebuild, `sync`, the Java scripts and the `ghidra-writer` lock are still there, so point 3 of the decision does not hold yet.
+2. **Without Ghidra:** that commit and all after it. They remove what only served Ghidra, and change no answer and no unit.
+
+The four checks of `AGENTS.md` pass at the end of each step.
 
 ## How hemo is installed, and which version
 
-hemo is one program, `hemo` or `hemo.exe`. `docs/WORKFLOW.md`, "hemo", says how to build it and where to put it. No version number is pinned while hemo has no releases: this ADR was checked with hemo 0.1.0 from hemolysis at commit baf23a7, and `config/hemo/README.md` names the commit of the tables. `hemo info` prints the version in use.
+hemo is one program, `hemo` or `hemo.exe`. `docs/WORKFLOW.md`, "hemo", says how to build it and where to put it. No version number is pinned while hemo has no releases: this ADR was checked with hemo 0.1.0 from hemolysis at commit 927d3a6, and `config/hemo/README.md` names the commit of the tables. `hemo info` prints the version in use.
 
 ## When hemo is wrong
 
@@ -46,7 +56,7 @@ hemo is one program, `hemo` or `hemo.exe`. `docs/WORKFLOW.md`, "hemo", says how 
 2. Do not correct a file in `build/` by hand, and do not change a source to fit a wrong answer. Park the function with the reason, or leave the claim out.
 3. Open an issue with the label `needs-triage`. It holds the hemo command, its output, the output of `hemo info`, and the evidence for the right answer, such as the bytes or a source that matches.
 4. The repair belongs in hemolysis, with the question added to its replay list, which has Ghidra's recorded answers. A wrong library name or signature is a row in `config/hemo/`, see the README there.
-5. Until then, the variable `HEMO` can name an older build. When no build helps, the last commit before the removal of Ghidra on this branch still has the server, the rebuild and the Java scripts, and works beside hemo.
+5. Until then, the variable `HEMO` can name an older build. When no build helps, the last commit of the first step still has the server, the rebuild and the Java scripts, and works beside hemo.
 
 ## Consequences
 
